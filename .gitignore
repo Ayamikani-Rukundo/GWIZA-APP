@@ -1,0 +1,17 @@
+node_modules/
+dist/
+mobile/dist/
+.env
+.env.*
+!.env.example
+!.env.local.example
+.vercel/
+.expo/
+.eas/
+android/.gradle/
+android/local.properties
+android/app/build/
+mobile/.expo/
+mobile/node_modules/
+mobile/android/
+mobile/ios/

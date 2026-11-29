@@ -1,0 +1,520 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  StyleSheet, Text, TextInput, View,
+} from "react-native";
+import Constants from "expo-constants";
+import * as ImagePicker from "expo-image-picker";
+import * as SecureStore from "expo-secure-store";
+import { StatusBar as ExpoStatusBar } from "expo-status-bar";
+import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+
+type Role = "student" | "teacher" | "parent" | "other" | "psychologist";
+type Profile = { id: string; display_name: string; role: Role | "admin"; school: string | null; avatar_url: string | null };
+type Chat = { id: string; title: string | null; kind: "direct" | "group" | "anonymous"; created_at: string };
+type Message = { id: string; sender_id: string | null; sender_alias: string | null; body: string; created_at: string };
+type Screen = "messages" | "checkin" | "journal" | "profile";
+type Mood = { score: number; face: string; label: string };
+
+const config = Constants.expoConfig?.extra as { supabaseUrl?: string; supabaseAnonKey?: string } | undefined;
+const authStorage = {
+  getItem: (key: string) => SecureStore.getItemAsync(key),
+  setItem: (key: string, value: string) => SecureStore.setItemAsync(key, value),
+  removeItem: (key: string) => SecureStore.deleteItemAsync(key),
+};
+const backend: SupabaseClient | null = config?.supabaseUrl && config.supabaseAnonKey
+  ? createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { storage: authStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false } })
+  : null;
+const moods: Mood[] = [
+  { score: 1, face: "😔", label: "Heavy" }, { score: 2, face: "😕", label: "Low" },
+  { score: 3, face: "😐", label: "In-between" }, { score: 4, face: "🙂", label: "Pretty good" },
+  { score: 5, face: "😊", label: "Good" },
+];
+const roleOptions: { value: Role; label: string }[] = [
+  { value: "student", label: "Student" }, { value: "teacher", label: "Teacher" },
+  { value: "parent", label: "Parent / guardian" }, { value: "other", label: "Other" },
+  { value: "psychologist", label: "Psychologist (invitation required)" },
+];
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [screen, setScreen] = useState<Screen>("messages");
+  const [dark, setDark] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void SecureStore.getItemAsync("gwiza-theme").then((value) => {
+      if (active) setDark(value === "dark");
+    }).catch((reason: unknown) => {
+      if (active) setError(reason instanceof Error ? reason.message : "Could not load your display settings.");
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!backend) { setAuthLoading(false); return; }
+    void backend.auth.getSession().then(({ data, error: sessionError }) => {
+      if (sessionError) setError(sessionError.message);
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+    const { data: { subscription } } = backend.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!backend || !session) { setProfile(null); return; }
+    void backend.from("profiles").select("id,display_name,role,school,avatar_url").eq("id", session.user.id).single()
+      .then(({ data, error: profileError }) => {
+        if (profileError) setError(profileError.message);
+        else setProfile(data as Profile);
+      });
+  }, [session]);
+
+  const colors = dark ? night : day;
+  const styles = useMemo(() => makeStyles(colors), [dark]);
+  function toggleTheme() {
+    setDark((value) => {
+      const next = !value;
+      void SecureStore.setItemAsync("gwiza-theme", next ? "dark" : "light").catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : "Could not save your display settings.");
+      });
+      return next;
+    });
+  }
+
+  return (
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
+        <ExpoStatusBar style={dark ? "light" : "dark"} />
+        {authLoading || (session && !profile) ? (
+          <View style={styles.center}><ActivityIndicator color={colors.green} /><Text style={styles.smallMuted}>Getting your space ready…</Text></View>
+        ) : !session || !profile ? (
+          <AuthScreen colors={colors} styles={styles} error={error} onError={setError} onSignedIn={setSession} />
+        ) : (
+          <>
+            <View style={styles.topBar}>
+              <View style={styles.brandIcon}><Image source={require("./assets/gwiza-logo.png")} style={styles.brandIconImage} resizeMode="contain" /></View>
+              <View style={styles.topTitle}><Text style={styles.brand}>GWIZA</Text><Text style={styles.topSubtitle}>A space to share</Text></View>
+              <Pressable style={styles.themeButton} onPress={toggleTheme}><Text style={styles.themeGlyph}>{dark ? "☀" : "☾"}</Text></Pressable>
+            </View>
+            {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
+            <View style={styles.screen}>
+              {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
+              {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
+              {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
+              {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
+            </View>
+            <View style={styles.bottomBar}>
+              {([
+                ["messages", "◌", "Chats"], ["checkin", "♡", "Check-in"],
+                ["journal", "▤", "Journal"], ["profile", "◉", "You"],
+              ] as const).map(([key, glyph, label]) => (
+                <Pressable key={key} style={styles.tab} onPress={() => setScreen(key)}>
+                  <Text style={[styles.tabGlyph, screen === key && styles.tabActive]}>{glyph}</Text>
+                  <Text style={[styles.tabLabel, screen === key && styles.tabActive]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        )}
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
+function AuthScreen({ colors, styles, error, onError, onSignedIn }: {
+  colors: Palette; styles: ReturnType<typeof makeStyles>; error: string;
+  onError: (message: string) => void; onSignedIn: (session: Session | null) => void;
+}) {
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [school, setSchool] = useState("");
+  const [role, setRole] = useState<Role>("student");
+  const [invitation, setInvitation] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function submit() {
+    if (!backend) { onError("Add Supabase project URL and public anon key to the root .env.local before building."); return; }
+    if (mode === "signup" && (role === "student" || role === "teacher") && !school.trim()) {
+      onError("Add your school to create a student or teacher account.");
+      return;
+    }
+    onError("");
+    setBusy(true);
+    try {
+      if (mode === "signin") {
+        const { data, error: signInError } = await backend.auth.signInWithPassword({ email: email.trim(), password });
+        if (signInError) throw signInError;
+        onSignedIn(data.session);
+      } else {
+        if (role === "psychologist" && !invitation.trim()) throw new Error("A psychologist invitation code from the administrator is required.");
+        const { data, error: signUpError } = await backend.auth.signUp({
+          email: email.trim(), password,
+          options: { data: { display_name: name.trim(), school: school.trim() || null, role: role === "psychologist" ? "other" : role } },
+        });
+        if (signUpError) throw signUpError;
+        if (role === "psychologist" && data.session) {
+          const { error: codeError } = await backend.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
+          if (codeError) throw codeError;
+        }
+        if (data.session) onSignedIn(data.session);
+        else Alert.alert("Check your email", "Confirm your account, then sign in to GWIZA.");
+      }
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "Unable to sign in. Please try again."); }
+    finally { setBusy(false); }
+  }
+  return (
+    <KeyboardAvoidingView style={styles.authWrap} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
+        <View style={styles.authLogo}><Image source={require("./assets/gwiza-logo.png")} style={styles.authLogoImage} resizeMode="contain" /></View>
+        <Text style={styles.authEyebrow}>ISOMO ACADEMY · PEER SUPPORT</Text>
+        <Text style={styles.authTitle}>You don't have to{"\n"}<Text style={styles.greenText}>carry it alone.</Text></Text>
+        <Text style={styles.authIntro}>A private, thoughtful place to check in, write things out, and connect.</Text>
+        <View style={styles.authCard}>
+          <View style={styles.authTabs}>
+            <Pressable style={[styles.authTab, mode === "signin" && styles.authTabActive]} onPress={() => setMode("signin")}><Text style={styles.authTabText}>Sign in</Text></Pressable>
+            <Pressable style={[styles.authTab, mode === "signup" && styles.authTabActive]} onPress={() => setMode("signup")}><Text style={styles.authTabText}>Create account</Text></Pressable>
+          </View>
+          {mode === "signup" && <>
+            <Field label="Your name" value={name} onChangeText={setName} placeholder="What should we call you?" styles={styles} />
+            <Text style={styles.label}>I am a</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roleRow}>
+              {roleOptions.map((option) => <Pressable key={option.value} style={[styles.roleChip, role === option.value && styles.roleSelected]} onPress={() => setRole(option.value)}><Text style={[styles.roleText, role === option.value && styles.roleTextActive]}>{option.label}</Text></Pressable>)}
+            </ScrollView>
+            {(role === "student" || role === "teacher") && <Field label="School" value={school} onChangeText={setSchool} placeholder="Your school" styles={styles} />}
+            {role === "psychologist" && <Field label="Psychologist invitation code" value={invitation} onChangeText={setInvitation} placeholder="Single-use code" styles={styles} />}
+          </>}
+          <Field label="Email address" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" styles={styles} />
+          <View style={styles.passwordLabel}><Text style={styles.label}>Password</Text><Pressable onPress={() => setShowPassword(!showPassword)}><Text style={styles.showPassword}>{showPassword ? "Hide" : "Show"}</Text></Pressable></View>
+          <Field label="" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry={!showPassword} styles={styles} />
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          <Pressable style={[styles.primary, busy && styles.disabled]} onPress={() => void submit()} disabled={busy}>
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{mode === "signin" ? "Sign in to your space" : "Create my account"}   →</Text>}
+          </Pressable>
+        </View>
+        <Text style={styles.safetyText}>Peer support, not professional or emergency care. If you feel unsafe, contact a trusted adult or local emergency services.</Text>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+function Field({ label, styles, ...props }: { label: string; styles: ReturnType<typeof makeStyles> } & React.ComponentProps<typeof TextInput>) {
+  return <View style={styles.field}>{label ? <Text style={styles.label}>{label}</Text> : null}<TextInput {...props} style={styles.input} placeholderTextColor={colorsMuted} autoCapitalize={props.autoCapitalize ?? "sentences"} /></View>;
+}
+
+function MobileMessages({ backend: client, profile, styles, colors, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; onError: (message: string) => void }) {
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [people, setPeople] = useState<{ id: string; display_name: string; role: string }[]>([]);
+  const [active, setActive] = useState<Chat | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [myAlias, setMyAlias] = useState("");
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showGroup, setShowGroup] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupPeople, setGroupPeople] = useState<string[]>([]);
+  async function load() {
+    setRefreshing(true);
+    const { data: memberData, error: memberError } = await client.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
+    if (memberError) onError(memberError.message);
+    const ids = (memberData ?? []).map((item) => item.conversation_id as string);
+    if (ids.length) {
+      const { data, error } = await client.from("conversations").select("id,title,kind,created_at").in("id", ids).order("created_at", { ascending: false });
+      if (error) onError(error.message);
+      const partnerNames = new Map((memberData ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
+      setChats(((data ?? []) as Chat[]).map((chat) => chat.kind === "direct"
+        ? { ...chat, title: partnerNames.get(chat.id) ?? chat.title }
+        : chat));
+    } else setChats([]);
+    const { data: peopleData, error: peopleError } = await client.from("profiles").select("id,display_name,role").neq("id", profile.id).order("display_name").limit(30);
+    if (peopleError) onError(peopleError.message);
+    else setPeople((peopleData ?? []) as typeof people);
+    setRefreshing(false);
+  }
+  useEffect(() => { void load(); }, [profile.id]);
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    const fields = active.kind === "anonymous" ? "id,sender_id,sender_alias,body,created_at" : "id,sender_id,sender_alias,body,created_at";
+    void client.from("messages").select(fields).eq("conversation_id", active.id).order("created_at", { ascending: true }).limit(200)
+      .then(({ data, error }) => { if (!alive) return; if (error) onError(error.message); else setMessages((data ?? []) as Message[]); });
+    if (active.kind === "anonymous") {
+      void client.from("conversation_members").select("display_name").eq("conversation_id", active.id).eq("user_id", profile.id).single()
+        .then(({ data }) => { if (alive && data) setMyAlias(data.display_name ?? ""); });
+    }
+    const channel = client.channel(`mobile-chat-${active.id}`).on("postgres_changes", {
+      event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${active.id}`,
+    }, (payload) => {
+      const message = payload.new as Message;
+      setMessages((items) => items.some((item) => item.id === message.id) ? items : [...items, message]);
+    }).subscribe();
+    return () => { alive = false; void client.removeChannel(channel); };
+  }, [active?.id]);
+
+  async function openPerson(person: { id: string; display_name: string; role: string }) {
+    const { data, error } = await client.rpc("open_direct_conversation", { other_user: person.id });
+    if (error) { onError(error.message); return; }
+    setMessages([]);
+    setActive({ id: data as string, title: person.display_name, kind: "direct", created_at: new Date().toISOString() });
+  }
+  async function createGroup() {
+    const name = groupName.trim();
+    if (!name) { onError("Give your support circle a name first."); return; }
+    setBusy(true);
+    const { data, error } = await client.from("conversations").insert({ title: name, kind: "group" }).select("id,title,kind,created_at").single();
+    if (error) { onError(error.message); setBusy(false); return; }
+    const members = [profile.id, ...groupPeople].map((user_id) => ({ conversation_id: data.id as string, user_id }));
+    const { error: memberError } = await client.from("conversation_members").insert(members);
+    if (memberError) { onError(memberError.message); setBusy(false); return; }
+    setShowGroup(false);
+    setGroupName("");
+    setGroupPeople([]);
+    await load();
+    setActive(data as Chat);
+    setBusy(false);
+  }
+  async function send() {
+    if (!active || !draft.trim() || busy) return;
+    setBusy(true);
+    const { data, error } = await client.from("messages").insert({
+      conversation_id: active.id, sender_id: profile.id, body: draft.trim(),
+    }).select("id,sender_id,sender_alias,body,created_at").single();
+    if (error) onError(error.message);
+    else { setDraft(""); setMessages((items) => items.some((item) => item.id === data.id) ? items : [...items, data as Message]); }
+    setBusy(false);
+  }
+
+  if (active) return (
+    <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous · share at your pace" : "A private, supportive space"}</Text></View></View>
+      {active.kind === "anonymous" && <Text style={styles.anonBanner}>🔒 Your name is hidden from other circle members.</Text>}
+      <ScrollView style={styles.chatScroll} contentContainerStyle={styles.chatContent}>
+        {messages.length === 0 && <Text style={styles.emptyHint}>Start with one small thought, or just listen.</Text>}
+        {messages.map((message) => {
+          const mine = message.sender_id === profile.id || (active.kind === "anonymous" && message.sender_alias === myAlias);
+          return <View key={message.id} style={[styles.messageBubble, mine ? styles.myBubble : styles.theirBubble]}><Text style={[styles.messageText, mine && styles.myMessageText]}>{active.kind === "anonymous" && message.sender_alias ? `${message.sender_alias}\n` : ""}{message.body}</Text></View>;
+        })}
+      </ScrollView>
+      <View style={styles.composer}><TextInput style={styles.composerInput} value={draft} onChangeText={setDraft} placeholder="Write what feels right…" placeholderTextColor={colors.muted} maxLength={4000} multiline /><Pressable style={styles.sendButton} onPress={() => void send()} disabled={!draft.trim() || busy}><Text style={styles.sendText}>↑</Text></Pressable></View>
+    </KeyboardAvoidingView>
+  );
+
+  return (
+    <>
+    <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+      <View style={styles.sectionHeading}><View><Text style={styles.eyebrow}>YOUR SUPPORT SPACE</Text><Text style={styles.pageTitle}>Messages</Text></View><Pressable style={styles.smallAction} onPress={() => setShowGroup(true)}><Text style={styles.smallActionText}>＋ Group</Text></Pressable></View>
+      <Pressable style={styles.refreshLine} onPress={() => void load()}><Text style={styles.smallMuted}>{refreshing ? "Refreshing…" : "Tap to refresh your support circle"}</Text></Pressable>
+      <Text style={styles.sectionLabel}>YOUR CONVERSATIONS</Text>
+      {chats.map((chat) => <Pressable style={styles.chatRow} key={chat.id} onPress={() => { setMessages([]); setActive(chat); }}><View style={[styles.chatAvatar, chat.kind === "anonymous" && styles.anonAvatar]}><Text style={styles.chatAvatarText}>{chat.kind === "anonymous" ? "◌" : (chat.title ?? "G").slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
+      <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY</Text>
+      {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "Isomo community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
+    </ScrollView>
+    <Modal visible={showGroup} transparent animationType="fade" onRequestClose={() => setShowGroup(false)}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <Text style={styles.sectionTitle}>Start a support circle</Text>
+          <Text style={styles.smallMuted}>Choose a name and invite people from your community.</Text>
+          <TextInput style={styles.input} value={groupName} onChangeText={setGroupName} placeholder="A welcoming group name" placeholderTextColor={colors.muted} maxLength={70} />
+          <Text style={styles.sectionLabel}>INVITE MEMBERS</Text>
+          <ScrollView style={styles.memberList} nestedScrollEnabled>
+            {people.map((person) => <Pressable key={person.id} style={styles.memberOption} onPress={() => setGroupPeople((ids) => ids.includes(person.id) ? ids.filter((id) => id !== person.id) : [...ids, person.id])}><Text style={[styles.memberCheck, groupPeople.includes(person.id) && styles.memberCheckOn]}>{groupPeople.includes(person.id) ? "✓" : ""}</Text><Text style={styles.chatName}>{person.display_name}</Text></Pressable>)}
+          </ScrollView>
+          <View style={styles.modalActions}><Pressable style={styles.softButton} onPress={() => setShowGroup(false)}><Text style={styles.softButtonText}>Cancel</Text></Pressable><Pressable style={styles.primary} onPress={() => void createGroup()} disabled={busy}><Text style={styles.primaryText}>{busy ? "Creating…" : "Create group"}</Text></Pressable></View>
+        </View>
+      </View>
+    </Modal>
+    </>
+  );
+}
+
+function MobileCheckin({ backend: client, profile, styles, colors }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette }) {
+  const [score, setScore] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  const [history, setHistory] = useState<{ score: number; created_at: string }[]>([]);
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    void client.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14).then(({ data, error }) => {
+      if (error) { setMessage(error.message); return; }
+      const items = (data ?? []) as typeof history;
+      setHistory(items);
+      setDone(items.some((item) => new Date(item.created_at).toDateString() === new Date().toDateString()));
+    });
+  }, [profile.id]);
+  async function save() {
+    if (!score) { setMessage("Choose the feeling closest to today. There is no wrong answer."); return; }
+    setBusy(true);
+    const { error } = await client.from("mood_checkins").insert({ user_id: profile.id, score, tags: [], note: note.trim() || null });
+    setBusy(false);
+    if (error) setMessage(error.message);
+    else { setDone(true); setMessage("Your check-in is saved. Thank you for taking a moment for yourself."); setHistory((items) => [{ score, created_at: new Date().toISOString() }, ...items]); }
+  }
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>A SMALL MOMENT FOR YOU</Text><Text style={styles.pageTitle}>How's today?</Text><Text style={styles.bodyText}>No grades, no pressure. Just notice how you feel.</Text>
+    <View style={styles.card}><Text style={styles.sectionTitle}>What feels closest?</Text><Text style={styles.smallMuted}>Every feeling is allowed.</Text><View style={styles.moods}>{moods.map((mood) => <Pressable key={mood.score} style={[styles.moodOption, score === mood.score && styles.moodSelected]} onPress={() => setScore(mood.score)}><Text style={styles.moodFace}>{mood.face}</Text><Text style={[styles.moodLabel, score === mood.score && styles.greenText]}>{mood.label}</Text></Pressable>)}</View><Text style={[styles.label, styles.noteCaption]}>A FEW WORDS FOR YOURSELF · OPTIONAL</Text><TextInput style={[styles.input, styles.noteInput]} multiline value={note} onChangeText={setNote} placeholder="You can keep this brief, or skip it." placeholderTextColor={colors.muted} maxLength={1000} /><Pressable style={[styles.primary, (busy || done) && styles.disabled]} onPress={() => void save()} disabled={busy || done}><Text style={styles.primaryText}>{done ? "Checked in for today ✓" : busy ? "Saving…" : "Save my check-in   →"}</Text></Pressable>{message ? <Text style={styles.successText}>{message}</Text> : null}</View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>RECENT CHECK-INS</Text>{history.slice(0, 5).map((item) => <View key={item.created_at} style={styles.historyRow}><Text>{moods.find((mood) => mood.score === item.score)?.face}</Text><Text style={styles.smallMuted}>{new Date(item.created_at).toLocaleDateString()}</Text><Text style={styles.historyMood}>{moods.find((mood) => mood.score === item.score)?.label}</Text></View>)}</View>
+    <Text style={styles.safetyText}>Your note is private to you. If something feels too big to handle alone, reach out to a trusted person.</Text>
+  </ScrollView>;
+}
+
+function MobileJournal({ backend: client, profile, styles, colors, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; onError: (message: string) => void }) {
+  const [entries, setEntries] = useState<{ id: string; title: string; content: string; created_at: string }[]>([]);
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState("What helped you feel a little more like yourself?");
+  const [busy, setBusy] = useState(false);
+  const prompts = ["What helped you feel a little more like yourself?", "What do you wish someone understood about today?", "What is something small you want to make room for tomorrow?"];
+  async function load() {
+    const { data, error } = await client.from("diary_entries").select("id,title,content,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(30);
+    if (error) onError(error.message);
+    else setEntries((data ?? []) as typeof entries);
+  }
+  useEffect(() => { void load(); }, [profile.id]);
+  async function save() {
+    if (!content.trim()) { Alert.alert("A little reflection", "Write a few words before saving."); return; }
+    setBusy(true);
+    const result = editing
+      ? await client.from("diary_entries").update({ title: title.trim() || "A little reflection", content: content.trim() }).eq("id", editing)
+      : await client.from("diary_entries").insert({ user_id: profile.id, title: title.trim() || "A little reflection", content: content.trim() });
+    if (result.error) onError(result.error.message);
+    else { setTitle(""); setContent(""); setEditing(null); await load(); }
+    setBusy(false);
+  }
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>A PRIVATE PLACE TO UNWIND</Text><Text style={styles.pageTitle}>Your journal</Text><Text style={styles.bodyText}>Write for yourself. Nothing has to be perfect.</Text>
+    <View style={styles.card}>
+      <View style={styles.journalHeading}><Text style={styles.sectionTitle}>{editing ? "Your reflection" : "A new page"}</Text><Pressable onPress={() => { setEditing(null); setTitle(""); setContent(""); }}><Text style={styles.linkText}>＋ New</Text></Pressable></View>
+      {!editing && <Pressable style={styles.promptCard} onPress={() => setPrompt(prompts[Math.floor(Math.random() * prompts.length)])}><Text style={styles.promptLabel}>✳  A GENTLE PROMPT</Text><Text style={styles.promptText}>{prompt}</Text><Text style={styles.linkText}>Try another</Text></Pressable>}
+      <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="Give today a name…" placeholderTextColor={colors.muted} maxLength={80} />
+      <TextInput style={[styles.input, styles.journalInput]} value={content} onChangeText={setContent} placeholder="Start anywhere. A moment, a thought, a feeling…" placeholderTextColor={colors.muted} multiline maxLength={10000} textAlignVertical="top" />
+      <Pressable style={[styles.primary, busy && styles.disabled]} onPress={() => void save()} disabled={busy}><Text style={styles.primaryText}>{busy ? "Saving…" : "Save reflection   ✓"}</Text></Pressable>
+      <Text style={styles.privateText}>🔒 Private to your account</Text>
+    </View>
+    <Text style={styles.sectionLabel}>PAST REFLECTIONS</Text>
+    {entries.map((entry) => <Pressable style={styles.entryRow} key={entry.id} onPress={() => { setEditing(entry.id); setTitle(entry.title); setContent(entry.content); }}><View style={styles.chatRowText}><Text style={styles.chatName}>{entry.title}</Text><Text style={styles.smallMuted} numberOfLines={2}>{entry.content}</Text><Text style={styles.entryDate}>{new Date(entry.created_at).toLocaleDateString()}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+  </ScrollView>;
+}
+
+function MobileProfile({ backend: client, profile, session, styles, colors, onSignOut, onError }: {
+  backend: SupabaseClient; profile: Profile; session: Session; styles: ReturnType<typeof makeStyles>;
+  colors: Palette; onSignOut: () => void; onError: (message: string) => void;
+}) {
+  const [name, setName] = useState(profile.display_name);
+  const [school, setSchool] = useState(profile.school ?? "");
+  const [avatarUrl, setAvatarUrl] = useState(profile.avatar_url);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [password, setPassword] = useState("");
+  const [invitation, setInvitation] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function saveProfile() {
+    setBusy(true);
+    const { error } = await client.from("profiles").update({ display_name: name.trim(), school: school.trim() || null }).eq("id", profile.id);
+    if (error) onError(error.message); else Alert.alert("Profile saved", "Your display name and school have been updated.");
+    setBusy(false);
+  }
+  async function savePassword() {
+    if (password.length < 8) { Alert.alert("Choose a stronger password", "Use at least 8 characters."); return; }
+    if (!currentPassword) { Alert.alert("Verify your current password", "Enter your current password to confirm this change."); return; }
+    setBusy(true);
+    const { error: verifyError } = await client.auth.signInWithPassword({ email: session.user.email!, password: currentPassword });
+    if (verifyError) {
+      onError("Current password did not match.");
+      setBusy(false);
+      return;
+    }
+    const { error } = await client.auth.updateUser({ password });
+    if (error) onError(error.message);
+    else { setPassword(""); setCurrentPassword(""); Alert.alert("Password updated", "Your new password is ready to use."); }
+    setBusy(false);
+  }
+  async function pickAvatar() {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) { Alert.alert("Photo access", "Allow photo access to choose a profile picture."); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.8 });
+    if (result.canceled) return;
+    setBusy(true);
+    try {
+      const asset = result.assets[0];
+      const response = await fetch(asset.uri);
+      const file = await response.blob();
+      const path = `${profile.id}/${Date.now()}`;
+      const { error: uploadError } = await client.storage.from("avatars").upload(path, file, { contentType: asset.mimeType ?? "image/jpeg" });
+      if (uploadError) throw uploadError;
+      const { data } = client.storage.from("avatars").getPublicUrl(path);
+      const { error: profileError } = await client.from("profiles").update({ avatar_url: data.publicUrl }).eq("id", profile.id);
+      if (profileError) throw profileError;
+      setAvatarUrl(data.publicUrl);
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "Could not upload this profile photo."); }
+    setBusy(false);
+  }
+  async function redeemInvite() {
+    const { error } = await client.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
+    if (error) onError(error.message);
+    else Alert.alert("Invitation accepted", "Your verified psychologist access is ready. Sign out and back in to refresh your account.");
+  }
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>YOUR ACCOUNT, YOUR CHOICES</Text><Text style={styles.pageTitle}>Profile & settings</Text>
+    <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]}>{name}</Text><Text style={styles.smallMuted}>{roleOptions.find((option) => option.value === profile.role)?.label ?? profile.role}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Account security</Text><Text style={styles.smallMuted}>Confirm your current password before changing it.</Text><View style={styles.passwordLabel}><Text style={styles.label}>Current password</Text><Pressable onPress={() => setShowCurrentPassword(!showCurrentPassword)}><Text style={styles.showPassword}>{showCurrentPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={currentPassword} onChangeText={setCurrentPassword} placeholder="Current password" placeholderTextColor={colors.muted} secureTextEntry={!showCurrentPassword} autoComplete="current-password" /><View style={styles.passwordLabel}><Text style={styles.label}>New password</Text><Pressable onPress={() => setShowNewPassword(!showNewPassword)}><Text style={styles.showPassword}>{showNewPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="New password (8+ characters)" placeholderTextColor={colors.muted} secureTextEntry={!showNewPassword} autoComplete="new-password" /><Pressable style={styles.softButton} onPress={() => void savePassword()} disabled={busy}><Text style={styles.softButtonText}>Update password</Text></Pressable></View>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Need professional support?</Text><Text style={styles.bodyText}>Reach a verified Isomo psychologist through the GWIZA community, or ask a trusted adult to help you find support.</Text></View>
+    {profile.role !== "psychologist" && profile.role !== "admin" && <View style={styles.card}><Text style={styles.sectionTitle}>Psychologist invitation</Text><Text style={styles.smallMuted}>Registered professionals can verify their access with a one-use administrator code.</Text><TextInput style={styles.input} value={invitation} onChangeText={setInvitation} placeholder="Invitation code" placeholderTextColor={colors.muted} autoCapitalize="characters" /><Pressable style={styles.softButton} onPress={() => void redeemInvite()}><Text style={styles.softButtonText}>Verify invitation</Text></Pressable></View>}
+    <Pressable style={styles.signOutButton} onPress={onSignOut}><Text style={styles.signOutText}>Sign out</Text></Pressable>
+  </ScrollView>;
+}
+
+type Palette = { background: string; surface: string; surfaceAlt: string; ink: string; muted: string; muted2: string; line: string; green: string; greenDark: string; greenSoft: string; danger: string };
+const day: Palette = { background: "#f6f8f6", surface: "#ffffff", surfaceAlt: "#f0f4f0", ink: "#28352d", muted: "#78837b", muted2: "#a1aaa2", line: "#e5ebe5", green: "#349e62", greenDark: "#26784a", greenSoft: "#e8f4eb", danger: "#a64037" };
+const night: Palette = { background: "#000000", surface: "#000000", surfaceAlt: "#090b09", ink: "#e9eee9", muted: "#9aa79d", muted2: "#758177", line: "#29322b", green: "#61cb83", greenDark: "#5fc17c", greenSoft: "#1b2b20", danger: "#f2a89d" };
+const colorsMuted = "#a0aaa3";
+const makeStyles = (c: Palette) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: c.background }, center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: c.background },
+  topBar: { height: 57, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, backgroundColor: c.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+  brandIcon: { width: 31, height: 31, alignItems: "center", justifyContent: "center", borderRadius: 10, overflow: "hidden" }, brandIconImage: { width: 31, height: 31 },
+  topTitle: { marginLeft: 9 }, brand: { color: c.ink, fontSize: 12, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.muted, fontSize: 8 },
+  themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
+  screen: { flex: 1 }, bottomBar: { height: 61, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 21, lineHeight: 23 }, tabLabel: { color: c.muted, fontSize: 9 }, tabActive: { color: c.green, fontWeight: "700" },
+  authWrap: { flex: 1, backgroundColor: c.background }, authScroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 22, paddingVertical: 24 },
+  authLogo: { width: 42, height: 42, alignItems: "center", justifyContent: "center", marginBottom: 17, borderRadius: 14, overflow: "hidden" }, authLogoImage: { width: 42, height: 42 },
+  authEyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.5 }, authTitle: { marginTop: 14, color: c.ink, fontSize: 32, lineHeight: 38, fontWeight: "600", letterSpacing: -1.3 },
+  greenText: { color: c.green, fontWeight: "700" }, authIntro: { maxWidth: 350, marginTop: 8, marginBottom: 20, color: c.muted, fontSize: 12, lineHeight: 19 },
+  authCard: { padding: 15, borderRadius: 13, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, authTabs: { flexDirection: "row", padding: 3, marginBottom: 12, borderRadius: 8, backgroundColor: c.surfaceAlt },
+  authTab: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 33, borderRadius: 6 }, authTabActive: { backgroundColor: c.surface }, authTabText: { color: c.ink, fontSize: 10, fontWeight: "600" },
+  field: { marginBottom: 11 }, label: { marginBottom: 6, color: c.ink, fontSize: 10, fontWeight: "700" }, input: { minHeight: 43, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, color: c.ink, fontSize: 12 },
+  passwordLabel: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, showPassword: { marginBottom: 6, color: c.greenDark, fontSize: 10, fontWeight: "600" },
+  roleRow: { gap: 6, paddingBottom: 11 }, roleChip: { paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: c.line }, roleSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, roleText: { color: c.muted, fontSize: 9 }, roleTextActive: { color: c.greenDark, fontWeight: "700" },
+  primary: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 7, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.green }, primaryText: { color: "#fff", fontSize: 11, fontWeight: "700" }, disabled: { opacity: .6 },
+  safetyText: { marginTop: 15, color: c.muted2, fontSize: 9, lineHeight: 15 }, errorBanner: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.surfaceAlt }, errorText: { color: c.danger, fontSize: 10, lineHeight: 15 },
+  page: { flex: 1, backgroundColor: c.background }, pageContent: { padding: 16, paddingBottom: 24 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  eyebrow: { color: c.greenDark, fontSize: 8, fontWeight: "800", letterSpacing: 1.1 }, pageTitle: { marginTop: 6, color: c.ink, fontSize: 26, fontWeight: "700", letterSpacing: -.8 }, sectionTitle: { color: c.ink, fontSize: 14, fontWeight: "700" }, bodyText: { marginTop: 5, marginBottom: 12, color: c.muted, fontSize: 11, lineHeight: 17 },
+  smallMuted: { color: c.muted, fontSize: 9 }, sectionLabel: { marginTop: 14, marginBottom: 7, color: c.muted, fontSize: 8, fontWeight: "800", letterSpacing: .9 }, smallAction: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 7, backgroundColor: c.greenSoft }, smallActionText: { color: c.greenDark, fontSize: 10, fontWeight: "700" },
+  refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 59, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+  chatAvatar: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: c.greenSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.greenDark, fontSize: 12, fontWeight: "700" },
+  chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 11, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
+  personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
+  mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
+  backButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center" }, backText: { color: c.greenDark, fontSize: 30, lineHeight: 32 }, chatTopText: { gap: 3 }, anonBanner: { paddingHorizontal: 12, paddingVertical: 9, color: c.greenDark, backgroundColor: c.greenSoft, fontSize: 9 },
+  chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 }, messageBubble: { maxWidth: "82%", paddingHorizontal: 11, paddingVertical: 9, borderRadius: 13 }, myBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4, backgroundColor: c.green }, theirBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4, backgroundColor: c.surfaceAlt },
+  messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, composer: { flexDirection: "row", alignItems: "flex-end", gap: 7, padding: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
+  composerInput: { flex: 1, maxHeight: 100, minHeight: 39, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 20, backgroundColor: c.surfaceAlt, color: c.ink, fontSize: 11 }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.green }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
+  card: { marginTop: 13, padding: 14, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, moods: { flexDirection: "row", gap: 5, marginTop: 14, marginBottom: 10 }, moodOption: { flex: 1, minHeight: 64, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 20 }, moodLabel: { color: c.muted, fontSize: 8 },
+  noteCaption: { marginTop: 10 }, noteInput: { minHeight: 76, textAlignVertical: "top" }, successText: { marginTop: 8, color: c.greenDark, fontSize: 10, lineHeight: 16 }, historyRow: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, historyMood: { marginLeft: "auto", color: c.ink, fontSize: 9 },
+  journalHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, linkText: { color: c.greenDark, fontSize: 9, fontWeight: "700" }, promptCard: { marginTop: 12, marginBottom: 12, padding: 11, borderRadius: 8, backgroundColor: c.greenSoft }, promptLabel: { color: c.greenDark, fontSize: 8, fontWeight: "700" }, promptText: { marginTop: 6, marginBottom: 6, color: c.ink, fontSize: 10, lineHeight: 16 },
+  journalInput: { minHeight: 140, marginTop: 9, textAlignVertical: "top" }, privateText: { marginTop: 10, color: c.muted, fontSize: 9 }, entryRow: { flexDirection: "row", alignItems: "center", minHeight: 65, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, entryDate: { marginTop: 4, color: c.muted2, fontSize: 8 },
+  profileAvatar: { width: 53, height: 53, alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 9, borderRadius: 27, backgroundColor: c.greenSoft }, profilePhoto: { width: 53, height: 53 }, profileInitial: { color: c.greenDark, fontSize: 20, fontWeight: "700" }, nameHeading: { marginTop: 8 }, fieldGap: { marginTop: 15 }, readOnly: { color: c.muted }, softButton: { minHeight: 38, alignItems: "center", justifyContent: "center", marginTop: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line }, softButtonText: { color: c.ink, fontSize: 10, fontWeight: "600" }, signOutButton: { minHeight: 40, alignItems: "center", justifyContent: "center", marginTop: 13, borderRadius: 8, borderWidth: 1, borderColor: c.line }, signOutText: { color: c.danger, fontSize: 10, fontWeight: "700" },
+  modalBackdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 18, backgroundColor: "rgba(0,0,0,0.42)" }, modalCard: { width: "100%", maxHeight: "85%", padding: 16, borderRadius: 13, backgroundColor: c.surface }, memberList: { maxHeight: 220, marginTop: 4 }, memberOption: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 39, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, memberCheck: { width: 17, height: 17, borderWidth: 1, borderColor: c.line, borderRadius: 4, color: c.green, textAlign: "center", fontSize: 12 }, memberCheckOn: { borderColor: c.green, backgroundColor: c.greenSoft }, modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 13 },
+});

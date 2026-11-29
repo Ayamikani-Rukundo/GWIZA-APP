@@ -1,0 +1,938 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, Check,
+  CircleHelp, Compass, Download, Eye, EyeOff, FileDown, Flame, Heart,
+  LogOut, Menu, MessageCircle, Moon, MoreHorizontal, Plus, Search,
+  Send, Settings, ShieldCheck, Sun, Users, X,
+} from "lucide-react";
+import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
+import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
+import type { AppRole, ChatMessage, Conversation, Profile } from "./supabase";
+
+type AuthMode = "signin" | "signup";
+type View = "chats" | "checkin" | "journal" | "people" | "settings" | "admin";
+type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+
+const roleOptions: { value: AppRole; label: string }[] = [
+  { value: "student", label: "Student" },
+  { value: "teacher", label: "Teacher" },
+  { value: "parent", label: "Parent / guardian" },
+  { value: "other", label: "Other" },
+  { value: "psychologist", label: "Psychologist (invitation required)" },
+];
+
+function initials(name = "") {
+  return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "G";
+}
+
+function formatTime(date: string) {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(date));
+}
+
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+function calculateCheckinStreak(entries: { created_at: string }[]) {
+  const days = new Set(entries.map((entry) => dateKey(new Date(entry.created_at))));
+  const cursor = new Date();
+  cursor.setHours(0, 0, 0, 0);
+  if (!days.has(dateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (streak < 60 && days.has(dateKey(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dark, setDark] = useState(() => localStorage.getItem("gwiza-theme") === "dark");
+  const [installPrompt, setInstallPrompt] = useState<InstallEvent | null>(null);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallEvent);
+    };
+    window.addEventListener("beforeinstallprompt", handler);
+    return () => window.removeEventListener("beforeinstallprompt", handler);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", dark ? "#000000" : "#f8faf8");
+    localStorage.setItem("gwiza-theme", dark ? "dark" : "light");
+  }, [dark]);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+    let active = true;
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setNotice(error.message);
+      if (active) {
+        setSession(data.session);
+        setAuthLoading(false);
+      }
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: AuthChangeEvent, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !session?.user.id) {
+      setProfile(null);
+      return;
+    }
+    let active = true;
+    void supabase.from("profiles").select("*").eq("id", session.user.id).single()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setNotice(`Couldn't load your profile: ${error.message}`);
+        else setProfile(data as Profile);
+      });
+    return () => { active = false; };
+  }, [session]);
+
+  const toggleTheme = () => setDark((value) => !value);
+
+  if (authLoading) return <div className="loading-screen"><div className="loading-mark">g</div><span>Making space for you…</span></div>;
+  if (session && profile) {
+    return <Workspace session={session} profile={profile} dark={dark} onToggleTheme={toggleTheme} onNotice={setNotice} notice={notice} />;
+  }
+  if (session && !profile) {
+    return <div className="loading-screen"><div className="loading-mark">g</div><span>{notice || "Preparing your private space…"}</span></div>;
+  }
+  return <Landing dark={dark} onToggleTheme={toggleTheme} installPrompt={installPrompt} notice={notice} onNotice={setNotice} />;
+}
+
+function Landing({
+  dark, onToggleTheme, installPrompt, notice, onNotice,
+}: {
+  dark: boolean;
+  onToggleTheme: () => void;
+  installPrompt: InstallEvent | null;
+  notice: string;
+  onNotice: (message: string) => void;
+}) {
+  const [mode, setMode] = useState<AuthMode>("signin");
+  const [showPassword, setShowPassword] = useState(false);
+  const [formBusy, setFormBusy] = useState(false);
+  const [formMessage, setFormMessage] = useState("");
+  const [showGuide, setShowGuide] = useState<"phone" | "desktop" | null>(null);
+  const [role, setRole] = useState<AppRole>("student");
+  const [form, setForm] = useState({ email: "", password: "", name: "", school: "", invitation: "" });
+  const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim();
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormMessage("");
+    if (!supabase) {
+      setFormMessage("Connect your Supabase project first. Add its project URL and public anon key to .env.local, then restart npm run dev.");
+      return;
+    }
+    setFormBusy(true);
+    try {
+      if (mode === "signin") {
+        const { error } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password });
+        if (error) throw error;
+      } else {
+        if (role === "psychologist" && !form.invitation.trim()) {
+          throw new Error("A psychologist invitation code from the GWIZA administrator is required.");
+        }
+        const { data, error } = await supabase.auth.signUp({
+          email: form.email.trim(),
+          password: form.password,
+          options: { data: { display_name: form.name.trim(), school: form.school.trim() || null, role: role === "psychologist" ? "other" : role } },
+        });
+        if (error) throw error;
+        if (role === "psychologist" && data.user) {
+          if (!data.session) throw new Error("Check your email to confirm your account, then sign in and redeem your psychologist invitation from the profile settings.");
+          const { error: redeemError } = await supabase.rpc("redeem_psychologist_invite", {
+            invite_code: form.invitation.trim(),
+          });
+          if (redeemError) throw redeemError;
+        }
+        setFormMessage(data.session
+          ? "Your account is ready. Welcome to GWIZA."
+          : "Account created. Check your email to confirm it, then sign in.");
+      }
+    } catch (error) {
+      setFormMessage(getErrorMessage(error));
+    } finally {
+      setFormBusy(false);
+    }
+  }
+
+  async function startInstall() {
+    if (!installPrompt) {
+      setFormMessage("To install on desktop, open this page in Chrome or Edge, then use the install icon in the address bar or your browser menu.");
+      return;
+    }
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+  }
+
+  return (
+    <main className="landing">
+      <section className="welcome-panel">
+        <div className="brand-row">
+          <img className="brand-logo" src="/gwiza-logo.png" alt="GWIZA" />
+          <span className="brand-name">GWIZA<span className="brand-dot">.</span></span>
+          <button className="icon-button welcome-theme" onClick={onToggleTheme} aria-label="Toggle color theme">
+            {dark ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+        </div>
+        <div className="welcome-copy">
+          <div className="eyebrow"><span className="eyebrow-line" /> ISOMO ACADEMY · PEER SUPPORT</div>
+          <h1>You don't have to<br /><span>carry it alone.</span></h1>
+          <p className="welcome-description">A thoughtful, private place to check in, write things out, and connect with people who understand.</p>
+          <div className="welcome-points">
+            <span><ShieldCheck size={15} /> Share at your own pace</span>
+            <span><MessageCircle size={15} /> Find your support circle</span>
+            <span><Heart size={15} /> Made for Isomo</span>
+          </div>
+          <p className="safety-note">GWIZA offers peer support, not diagnosis or emergency care. If you feel unsafe or need urgent help, contact a trusted adult, school counsellor, or local emergency services.</p>
+        </div>
+        <div className="install-pointers" aria-hidden="true">
+          <div className="install-pointer"><span>DESKTOP APP</span><div><Flame className="pointer-flame" size={20} /><ArrowDown className="pointer-arrow" size={30} strokeWidth={3} /><Flame className="pointer-flame" size={20} /></div></div>
+          <div className="install-pointer"><span>ANDROID APK</span><div><Flame className="pointer-flame" size={20} /><ArrowDown className="pointer-arrow" size={30} strokeWidth={3} /><Flame className="pointer-flame" size={20} /></div></div>
+        </div>
+        <div className="install-actions">
+          <button className={`install-card ${showGuide === "desktop" ? "selected" : ""}`} onClick={() => setShowGuide(showGuide === "desktop" ? null : "desktop")}>
+            <span className="install-card-icon"><Download size={18} /></span>
+            <span><strong>Use on desktop</strong><small>Install the web app</small></span>
+            <ArrowRight size={16} className="install-arrow" />
+          </button>
+          <button className={`install-card ${showGuide === "phone" ? "selected" : ""}`} onClick={() => setShowGuide(showGuide === "phone" ? null : "phone")}>
+            <span className="install-card-icon phone-icon"><Activity size={18} /></span>
+            <span><strong>Use on phone</strong><small>Android application</small></span>
+            <ArrowRight size={16} className="install-arrow" />
+          </button>
+        </div>
+        {showGuide && (
+          <div className="install-guide">
+            <button className="icon-button guide-close" onClick={() => setShowGuide(null)} aria-label="Close install instructions"><X size={15} /></button>
+            <span className="eyebrow">{showGuide === "desktop" ? "DESKTOP · WINDOWS / MAC" : "ANDROID · PHONE"}</span>
+            {showGuide === "desktop" ? (
+              <>
+                <p>Install GWIZA as an app window that stays connected to the latest web version.</p>
+                <button className="text-action" onClick={() => void startInstall()}><Download size={14} /> {installPrompt ? "Install GWIZA" : "Show browser install steps"}</button>
+                <small>In Chrome or Edge, choose Install app from the address-bar icon or browser menu. Pin it from the taskbar or dock.</small>
+              </>
+            ) : (
+              <>
+                <p>Get the latest Android release from the project’s release page.</p>
+                {androidUrl
+                  ? <a className="text-action" href={androidUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={14} /> Download Android app</a>
+                  : <small>The release download link will appear here once <code>VITE_ANDROID_APK_URL</code> is configured for deployment.</small>}
+                <small>Open the APK, allow installation for your browser if Android asks, and tap Install. Only install releases published by GWIZA.</small>
+              </>
+            )}
+          </div>
+        )}
+        <div className="welcome-footer"><span>✦</span> You choose what to share. Listening is support, too.</div>
+      </section>
+
+      <section className="auth-panel">
+        <div className="auth-topline">
+          <span className="eyebrow">YOUR SPACE, YOUR PACE</span>
+          <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle color theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
+        </div>
+        <div className="auth-content">
+          <div className="auth-mark">gwiza <span>community</span></div>
+          <h2>{mode === "signin" ? "Welcome back." : "A space for you."}</h2>
+          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : "Create a private community account."}</p>
+          <div className="auth-tabs" role="tablist">
+            <button className={mode === "signin" ? "active" : ""} onClick={() => { setMode("signin"); setFormMessage(""); }}>Sign in</button>
+            <button className={mode === "signup" ? "active" : ""} onClick={() => { setMode("signup"); setFormMessage(""); }}>Create account</button>
+          </div>
+          <form className="auth-form" onSubmit={(event) => void submit(event)}>
+            {mode === "signup" && (
+              <>
+                <label>Your name<input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="What should we call you?" required maxLength={70} /></label>
+                <label>I am a<select value={role} onChange={(event) => setRole(event.target.value as AppRole)}>{roleOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
+                {(role === "student" || role === "teacher") && <label>School<input value={form.school} onChange={(event) => setForm({ ...form, school: event.target.value })} placeholder="Your school" maxLength={100} required /></label>}
+                {role === "psychologist" && <label>Psychologist invitation code<input autoComplete="one-time-code" value={form.invitation} onChange={(event) => setForm({ ...form, invitation: event.target.value })} placeholder="Enter your one-time code" required /></label>}
+              </>
+            )}
+            <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" required /></label>
+            <label>Password<div className="password-wrap"><input type={showPassword ? "text" : "password"} autoComplete={mode === "signin" ? "current-password" : "new-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
+            <button type="submit" className="primary-button auth-submit" disabled={formBusy}>
+              {formBusy ? "One moment…" : mode === "signin" ? "Sign in to your space" : "Create my account"} <ArrowRight size={17} />
+            </button>
+          </form>
+          {(formMessage || notice) && <div className={`form-message ${formMessage.includes("ready") || formMessage.includes("Check your email") ? "success" : ""}`} role="status">{formMessage || notice}</div>}
+          {!isSupabaseConfigured && <div className="setup-notice"><CircleHelp size={15} /> Add Supabase URL and anon key to <code>.env.local</code> to enable accounts and shared data.</div>}
+          {mode === "signin" && <button className="admin-link" onClick={() => { setForm({ ...form, email: "m.joseph4@isomo.rw" }); onNotice(""); }}>Administrator sign in</button>}
+          <p className="privacy-foot">Your story matters. Share only what feels right.</p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Workspace({
+  session, profile, dark, onToggleTheme, onNotice, notice,
+}: {
+  session: Session;
+  profile: Profile;
+  dark: boolean;
+  onToggleTheme: () => void;
+  onNotice: (message: string) => void;
+  notice: string;
+}) {
+  const [view, setView] = useState<View>("chats");
+  const [mobileNav, setMobileNav] = useState(false);
+  const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [people, setPeople] = useState<Profile[]>([]);
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const channel = supabase!.channel("gwiza-community-presence", { config: { presence: { key: profile.id } } });
+    channel.on("presence", { event: "sync" }, () => {
+      setOnlineIds(new Set(Object.keys(channel.presenceState())));
+    }).subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void channel.track({ display_name: profile.display_name }).then((result) => {
+          if (result !== "ok") onNotice("Community presence is unavailable right now.");
+        });
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        onNotice("Community presence is unavailable right now.");
+      }
+    });
+    return () => { void supabase!.removeChannel(channel); };
+  }, [profile.id, profile.display_name, onNotice]);
+
+  const refresh = async () => {
+    if (!supabase) return;
+    setLoading(true);
+    const { data: memberships, error: memberError } = await supabase.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
+    if (memberError) onNotice(memberError.message);
+    const ids = (memberships ?? []).map((item) => item.conversation_id as string);
+    if (ids.length) {
+      const { data, error } = await supabase.from("conversations").select("*").in("id", ids).order("created_at", { ascending: false });
+      if (error) onNotice(error.message);
+      const partnerNames = new Map((memberships ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
+      setConversations(((data ?? []) as Conversation[]).map((conversation) => conversation.kind === "direct"
+        ? { ...conversation, title: partnerNames.get(conversation.id) ?? conversation.title }
+        : conversation));
+    } else setConversations([]);
+    if (view === "people" || view === "chats") {
+      const { data, error } = await supabase.from("profiles").select("id,display_name,role,school,avatar_url,created_at").neq("id", profile.id).order("display_name").limit(80);
+      if (error) onNotice(error.message);
+      setPeople((data ?? []) as Profile[]);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => { void refresh(); }, [profile.id, view]);
+
+  const signOut = async () => {
+    const { error } = await supabase!.auth.signOut();
+    if (error) onNotice(error.message);
+  };
+
+  const nav: { key: View; label: string; icon: typeof MessageCircle }[] = [
+    { key: "chats", label: "Messages", icon: MessageCircle },
+    { key: "people", label: "Community", icon: Users },
+    { key: "checkin", label: "Daily check-in", icon: Heart },
+    { key: "journal", label: "My journal", icon: BookHeart },
+  ];
+
+  return (
+    <div className="app-shell">
+      <header className="mobile-header">
+        <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
+        <div className="mobile-brand"><img src="/gwiza-logo.png" alt="" /> GWIZA</div>
+        <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
+      </header>
+      <aside className={`sidebar ${mobileNav ? "nav-open" : ""}`}>
+        <div className="sidebar-brand"><img src="/gwiza-logo.png" alt="" /><span>gwiza<span className="brand-dot">.</span></span><button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button></div>
+        <div className="sidebar-community"><span className="community-dot" /> ISOMO COMMUNITY</div>
+        <div className="side-nav">
+          <span className="nav-caption">YOUR SPACE</span>
+          {nav.map(({ key, label, icon: Icon }) => (
+            <button key={key} className={`nav-item ${view === key ? "active" : ""}`} onClick={() => { setView(key); setActiveConversation(null); setMobileNav(false); }}>
+              <Icon size={17} /><span>{label}</span>{key === "checkin" && <span className="nav-new">TODAY</span>}
+            </button>
+          ))}
+          {profile.role === "admin" && <>
+            <span className="nav-caption nav-caption-spaced">MANAGE</span>
+            <button className={`nav-item ${view === "admin" ? "active" : ""}`} onClick={() => { setView("admin"); setActiveConversation(null); setMobileNav(false); }}><ShieldCheck size={17} /><span>Admin portal</span></button>
+          </>}
+        </div>
+        <div className="sidebar-lower">
+          <div className="sidebar-help"><Heart size={16} /><span><b>Need a moment?</b><small>Your pace is the right pace.</small></span></div>
+          <button className="nav-item" onClick={() => { setView("settings"); setActiveConversation(null); }}><Settings size={17} /><span>Profile & settings</span></button>
+          <div className="profile-card">
+            <div className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</div>
+            <div className="profile-mini"><b>{profile.display_name}</b><small>{roleOptions.find((item) => item.value === profile.role)?.label ?? "Community member"}</small></div>
+            <button className="icon-button logout-button" onClick={() => void signOut()} title="Sign out" aria-label="Sign out"><LogOut size={16} /></button>
+          </div>
+        </div>
+      </aside>
+      {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation" />}
+      <main className="workspace-main">
+        {notice && <div className="notice-banner" role="status">{notice}<button className="icon-button" onClick={() => onNotice("")} aria-label="Dismiss"><X size={14} /></button></div>}
+        {view === "chats" && <Messages profile={profile} conversations={conversations} people={people} onlineIds={onlineIds} loading={loading} active={activeConversation} setActive={setActiveConversation} refresh={refresh} onNotice={onNotice} />}
+        {view === "people" && <Community people={people} onlineIds={onlineIds} onOpen={async (person) => {
+          const { data, error } = await supabase!.rpc("open_direct_conversation", { other_user: person.id });
+          if (error) { onNotice(error.message); return; }
+          const conversation = { id: data as string, kind: "direct", title: person.display_name, created_at: new Date().toISOString() } as Conversation;
+          setView("chats"); setActiveConversation(conversation);
+        }} />}
+        {view === "checkin" && <CheckIn profile={profile} />}
+        {view === "journal" && <Journal profile={profile} />}
+        {view === "settings" && <SettingsPage profile={profile} session={session} />}
+        {view === "admin" && profile.role === "admin" && <AdminPortal />}
+      </main>
+    </div>
+  );
+}
+
+function Messages({
+  profile, conversations, people, loading, active, setActive, refresh, onNotice,
+  onlineIds,
+}: {
+  profile: Profile;
+  conversations: Conversation[];
+  people: Profile[];
+  onlineIds: Set<string>;
+  loading: boolean;
+  active: Conversation | null;
+  setActive: (conversation: Conversation | null) => void;
+  refresh: () => Promise<void>;
+  onNotice: (message: string) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const visible = useMemo(() => conversations.filter((item) => (item.title ?? item.kind).toLowerCase().includes(search.toLowerCase())), [conversations, search]);
+  return (
+    <div className={`messages-layout ${active ? "conversation-open" : ""}`}>
+      <section className="conversation-list">
+        <div className="page-heading compact-heading"><div><span className="eyebrow">YOUR SUPPORT SPACE</span><h1>Messages<span className="heading-period">.</span></h1></div><button className="primary-icon-button" onClick={() => setShowNewGroup(true)} title="Create a group"><Plus size={19} /></button></div>
+        <div className="list-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a conversation" /></div>
+        <div className="online-label"><span className="online-dot" /> YOUR CONVERSATIONS <span className="list-count">{visible.length}</span></div>
+        <div className="conversation-scroll">
+          {loading && <div className="subtle-empty">Loading your space…</div>}
+          {!loading && visible.map((conversation) => (
+            <button key={conversation.id} className={`conversation-row ${active?.id === conversation.id ? "selected" : ""}`} onClick={() => setActive(conversation)}>
+              <div className={`conversation-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={19} /> : initials(conversation.title ?? "Group")}</div>
+              <div className="conversation-details"><b>{conversation.title ?? (conversation.kind === "anonymous" ? "The anonymous circle" : "Support group")}</b><small>{conversation.kind === "anonymous" ? "Anonymous · just listen or share" : conversation.kind === "group" ? "Group conversation" : "Private conversation"}</small></div>
+              <span className="conversation-time">{conversation.kind === "anonymous" ? "SAFE" : ""}</span>
+            </button>
+          ))}
+          {!loading && !visible.length && <div className="subtle-empty">{conversations.length ? "No conversations match that search." : "Your anonymous support circle will appear here."}</div>}
+        </div>
+        <div className="list-divider" />
+        <div className="online-label">PEOPLE YOU CAN CONNECT WITH</div>
+        <div className="people-mini-list">
+          {people.slice(0, 8).map((person) => (
+            <button className="person-row" key={person.id} onClick={async () => {
+              const { data, error } = await supabase!.rpc("open_direct_conversation", { other_user: person.id });
+              if (error) { onNotice(error.message); return; }
+              setActive({ id: data as string, kind: "direct", title: person.display_name, created_at: new Date().toISOString() });
+            }}>
+              <div className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div>
+              <span className="person-name">{person.display_name}</span>
+              <span className="person-role">{roleOptions.find((item) => item.value === person.role)?.label}</span>
+            </button>
+          ))}
+        </div>
+        <p className="peer-note">Peer support helps us listen to each other. Psychologists can offer professional care.</p>
+      </section>
+      {active ? <ChatWindow key={active.id} profile={profile} conversation={active} onBack={() => setActive(null)} onNotice={onNotice} /> : (
+        <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><span className="eyebrow">A LITTLE SPACE, JUST FOR YOU</span><h2>Start with a hello.<br /><span>Or just listen.</span></h2><p>Choose a conversation or reach out to someone from your community. Your words are yours to share.</p><button className="soft-button" onClick={() => void refresh()}><Compass size={15} /> Refresh conversations</button><div className="chat-tip"><ShieldCheck size={15} /><span>Take your time. You never have to share more than feels right.</span></div></section>
+      )}
+      {showNewGroup && <NewGroup people={people} onClose={() => setShowNewGroup(false)} onCreated={(conversation) => { setShowNewGroup(false); setActive(conversation); void refresh(); }} onNotice={onNotice} />}
+    </div>
+  );
+}
+
+function ChatWindow({ profile, conversation, onBack, onNotice }: { profile: Profile; conversation: Conversation; onBack: () => void; onNotice: (message: string) => void }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [members, setMembers] = useState<Record<string, string>>({});
+  const [myAlias, setMyAlias] = useState("");
+  const [errorText, setErrorText] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const messageFields = conversation.kind === "anonymous"
+        ? "id,conversation_id,sender_id,sender_alias,body,created_at"
+        : "id,conversation_id,sender_id,sender_alias,body,created_at,profiles(display_name,avatar_url)";
+      const { data, error } = await supabase!.from("messages").select(messageFields).eq("conversation_id", conversation.id).order("created_at", { ascending: true }).limit(200);
+      if (!active) return;
+      if (error) { setErrorText(error.message); }
+      else setMessages((data ?? []) as unknown as ChatMessage[]);
+      const { data: memberData, error: memberError } = await supabase!.from("conversation_members").select("user_id,display_name").eq("conversation_id", conversation.id);
+      if (!memberError) {
+        setMembers(Object.fromEntries((memberData ?? []).map((member) => [member.user_id, member.display_name || "A community member"])));
+        setMyAlias(memberData?.find((member) => member.user_id === profile.id)?.display_name ?? "");
+      }
+      setLoading(false);
+    };
+    void load();
+    const channel = supabase!.channel(`chat-${conversation.id}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversation.id}` }, (payload) => {
+        const nextMessage = payload.new as ChatMessage;
+        setMessages((current) => current.some((message) => message.id === nextMessage.id) ? current : [...current, nextMessage]);
+      }).subscribe();
+    return () => { active = false; void supabase!.removeChannel(channel); };
+  }, [conversation.id]);
+
+  async function send(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = draft.trim();
+    if (!body || busy) return;
+    if (body.length > 4000) { setErrorText("Messages can be up to 4,000 characters."); return; }
+    setBusy(true);
+    setErrorText("");
+    const { data, error } = await supabase!.from("messages").insert({
+      conversation_id: conversation.id, sender_id: profile.id, body,
+    }).select("id,conversation_id,sender_id,sender_alias,body,created_at").single();
+    if (error) setErrorText(error.message);
+    else {
+      setDraft("");
+      setMessages((current) => current.some((message) => message.id === data.id) ? current : [...current, data as ChatMessage]);
+    }
+    setBusy(false);
+  }
+
+  const title = conversation.kind === "anonymous" ? "The anonymous circle" : conversation.title || "Support conversation";
+  return (
+    <section className="chat-window">
+      <header className="chat-header">
+        <button className="icon-button chat-back" onClick={onBack} aria-label="Back to conversations"><ArrowLeft size={18} /></button>
+        <div className={`conversation-avatar chat-header-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={17} /> : initials(title)}</div>
+        <div className="chat-title"><b>{title}</b><small><span className="online-dot" /> {conversation.kind === "anonymous" ? "You are sharing anonymously" : "A private, supportive space"}</small></div>
+        <button className="icon-button" onClick={() => onNotice("Group member management is available to the group creator and administrators.")} aria-label="More conversation options"><MoreHorizontal size={19} /></button>
+      </header>
+      {conversation.kind === "anonymous" && <div className="anonymous-banner"><ShieldCheck size={15} /> Your identity is hidden from other members in this circle. Be kind and keep each other’s stories private.</div>}
+      <div className="chat-messages">
+        <div className="chat-day-label">A SPACE FOR HONEST CONVERSATION</div>
+        {loading && <div className="subtle-empty">Loading messages…</div>}
+        {!loading && messages.length === 0 && <div className="chat-empty-state"><div className="empty-icon"><Heart size={20} /></div><b>This space is yours, too.</b><p>When you feel ready, you can start with one small thought.</p></div>}
+        {messages.map((message, index) => {
+          const mine = message.sender_id === profile.id || (conversation.kind === "anonymous" && Boolean(myAlias) && message.sender_alias === myAlias);
+          const previous = messages[index - 1];
+          const alias = conversation.kind === "anonymous"
+            ? message.sender_alias ?? "A quiet friend"
+            : members[message.sender_id ?? ""] ?? message.profiles?.display_name ?? "Community member";
+          return (
+            <div key={message.id} className={`message-line ${mine ? "mine" : ""}`}>
+              {!mine && <div className="message-avatar">{initials(alias)}</div>}
+              <div className="message-body-wrap">
+                {!mine && <span className="message-sender">{conversation.kind === "anonymous" ? alias : alias}</span>}
+                <div className={`message-bubble ${mine ? "mine-bubble" : ""}`}>{message.body}</div>
+                {(!previous || new Date(message.created_at).getTime() - new Date(previous.created_at).getTime() > 90000) && <span className="message-time">{formatTime(message.created_at)}</span>}
+              </div>
+            </div>
+          );
+        })}
+        {errorText && <p className="inline-error" role="alert">{errorText}</p>}
+      </div>
+      <form className="message-composer" onSubmit={(event) => void send(event)}>
+        <input aria-label="Write a message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write what feels right…" maxLength={4000} />
+        <span className="composer-hint">Only share what feels safe to share.</span>
+        <button className="send-button" type="submit" disabled={!draft.trim() || busy} aria-label="Send message"><Send size={17} /></button>
+      </form>
+    </section>
+  );
+}
+
+function NewGroup({ people, onClose, onCreated, onNotice }: { people: Profile[]; onClose: () => void; onCreated: (conversation: Conversation) => void; onNotice: (message: string) => void }) {
+  const [title, setTitle] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  async function create(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    const { data, error } = await supabase!.from("conversations").insert({ title: title.trim(), kind: "group" }).select("*").single();
+    if (error) { onNotice(error.message); setBusy(false); return; }
+    const { data: authData } = await supabase!.auth.getUser();
+    const memberRows = [authData.user?.id, ...selected].filter(Boolean).map((id) => ({ conversation_id: data.id as string, user_id: id as string }));
+    const { error: membersError } = await supabase!.from("conversation_members").insert(memberRows);
+    if (membersError) { onNotice(`Group created, but some members could not be added: ${membersError.message}`); setBusy(false); return; }
+    onCreated(data as Conversation);
+  }
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal-card" onSubmit={(event) => void create(event)}><div className="modal-heading"><div><span className="eyebrow">MAKE A SPACE TOGETHER</span><h2>Start a group</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><label>Group name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="A name that feels welcoming" maxLength={70} required /></label><div className="member-picker"><span className="form-caption">INVITE PEOPLE</span>{people.map((person) => <label className="member-option" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} /><span className="avatar avatar-mini">{initials(person.display_name)}</span><span>{person.display_name}</span></label>)}</div><button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create group"} <ArrowRight size={16} /></button></form></div>;
+}
+
+function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds: Set<string>; onOpen: (person: Profile) => void }) {
+  const [query, setQuery] = useState("");
+  const filtered = people.filter((person) => `${person.display_name} ${person.role} ${person.school ?? ""}`.toLowerCase().includes(query.toLowerCase()));
+  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A COMMUNITY THAT LISTENS</span><h1>People<span className="heading-period">.</span></h1><p>Connect at your pace. A kind hello can be enough.</p></div><div className="page-heading-art"><Users size={24} /></div></div><div className="list-search community-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search community" /></div><div className="community-grid">{filtered.map((person) => <article className="community-card" key={person.id}><div className="community-card-top"><div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div><span className="community-card-tag">{person.role === "psychologist" ? <><ShieldCheck size={12} /> Psychologist</> : <><span className={`online-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /> {onlineIds.has(person.id) ? "Online" : "Community"}</>}</span></div><h3>{person.display_name}</h3><span className="person-school">{person.school || "Isomo community"}</span><button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> Say hello</button></article>)}{filtered.length === 0 && <div className="subtle-empty">No one matched that search yet.</div>}</div><div className="wellbeing-callout"><Heart size={16} /><span>Kindness and listening go a long way. You are in charge of what you share.</span></div></section>;
+}
+
+const moodOptions = [
+  { score: 1, face: "😔", label: "Heavy", hint: "It feels like a lot right now." },
+  { score: 2, face: "😕", label: "Low", hint: "Some things are weighing on me." },
+  { score: 3, face: "😐", label: "In-between", hint: "A bit mixed, and that's okay." },
+  { score: 4, face: "🙂", label: "Pretty good", hint: "There are some bright spots." },
+  { score: 5, face: "😊", label: "Good", hint: "I feel grounded today." },
+];
+
+function CheckIn({ profile }: { profile: Profile }) {
+  const [score, setScore] = useState<number | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState<{ score: number; created_at: string }[]>([]);
+  const [doneToday, setDoneToday] = useState(false);
+  const [streak, setStreak] = useState(0);
+  useEffect(() => {
+    void supabase!.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14).then(({ data, error }) => {
+      if (error) { setMessage(error.message); return; }
+      const entries = (data ?? []) as { score: number; created_at: string }[];
+      setHistory(entries);
+      setDoneToday(entries.some((entry) => new Date(entry.created_at).toDateString() === new Date().toDateString()));
+      setStreak(calculateCheckinStreak(entries));
+    });
+  }, [profile.id]);
+  async function saveCheckin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!score) { setMessage("Choose the feeling closest to today. There is no wrong answer."); return; }
+    setBusy(true);
+    const { error } = await supabase!.from("mood_checkins").insert({ user_id: profile.id, score, tags, note: note.trim() || null });
+    if (error) setMessage(error.message);
+    else {
+      const nextHistory = [{ score, created_at: new Date().toISOString() }, ...history];
+      setMessage("Thank you for checking in. You made a little space for yourself today.");
+      setDoneToday(true);
+      setHistory(nextHistory);
+      setStreak(calculateCheckinStreak(nextHistory));
+    }
+    setBusy(false);
+  }
+  const tagOptions = ["School", "Friends", "Family", "Sleep", "Worries", "Something good", "Not sure"];
+  return <section className="content-page checkin-page"><div className="page-heading"><div><span className="eyebrow">A SMALL MOMENT FOR YOU</span><h1>How's today?<span className="heading-period">.</span></h1><p>No grades, no pressure. Just a moment to notice how you feel.</p></div><div className="page-heading-art mood-art"><Heart size={24} /></div></div><div className="checkin-layout"><form className="checkin-card" onSubmit={(event) => void saveCheckin(event)}><div className="checkin-card-heading"><span className="eyebrow">TODAY'S CHECK-IN</span><div className="checkin-badges">{streak > 0 && <span className="streak-pill">✦ {streak} day{streak === 1 ? "" : "s"}</span>}{doneToday && <span className="completed-pill"><Check size={12} /> CHECKED IN</span>}</div></div><h2>What feels closest to your mood?</h2><p>You can choose what fits, even if it's complicated.</p><div className="mood-options">{moodOptions.map((mood) => <button key={mood.score} type="button" className={`mood-option ${score === mood.score ? "selected" : ""}`} onClick={() => setScore(mood.score)} aria-pressed={score === mood.score}><span>{mood.face}</span><b>{mood.label}</b></button>)}</div>{score && <div className="mood-hint">{moodOptions.find((item) => item.score === score)?.hint}</div>}<span className="form-caption">WHAT'S ON YOUR MIND? <span>OPTIONAL</span></span><div className="tag-list">{tagOptions.map((tag) => <button key={tag} type="button" className={`tag-chip ${tags.includes(tag) ? "selected" : ""}`} onClick={() => setTags((current) => current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag])}>{tag}</button>)}</div><label className="note-label">A few words for yourself<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="You can keep this brief, or skip it entirely." rows={3} maxLength={1000} /></label><button className="primary-button" type="submit" disabled={busy || doneToday}>{doneToday ? "Your check-in is saved for today" : busy ? "Saving…" : "Save my check-in"} <ArrowRight size={16} /></button>{message && <p className="inline-feedback" role="status">{message}</p>}<small className="private-foot"><ShieldCheck size={13} /> Your note is private to you. You can delete it anytime.</small></form><aside className="checkin-side"><div className="gentle-prompt"><span className="prompt-spark">✳</span><span className="eyebrow">A GENTLE REMINDER</span><h3>Feelings aren't<br />a test to pass.</h3><p>Every feeling is allowed. You can ask someone for support, even when you can't find the right words.</p><div className="prompt-rule" /><span className="prompt-signoff">One small breath at a time.</span></div><div className="recent-checkins"><span className="form-caption">YOUR RECENT CHECK-INS</span>{history.slice(0, 5).map((item, index) => <div className="history-item" key={`${item.created_at}-${index}`}><span className="history-face">{moodOptions.find((option) => option.score === item.score)?.face}</span><span>{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(item.created_at))}</span><span className="history-score">{moodOptions.find((option) => option.score === item.score)?.label}</span></div>)}{!history.length && <p className="history-empty">Your check-ins will appear here.</p>}</div></aside></div><div className="support-reminder"><Heart size={15} /> If something feels too big to handle alone, reach out to a trusted person or a school counsellor.</div></section>;
+}
+
+function Journal({ profile }: { profile: Profile }) {
+  type Entry = { id: string; title: string; content: string; mood: string | null; created_at: string };
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [selected, setSelected] = useState<Entry | null>(null);
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const prompts = ["What is one thing you wish someone understood about today?", "What helped you feel a little more like yourself?", "If a friend felt the way you do, what would you tell them?", "What is something small you want to make room for tomorrow?"];
+  async function load() {
+    const { data, error } = await supabase!.from("diary_entries").select("id,title,content,mood,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(40);
+    if (error) setMessage(error.message);
+    else setEntries((data ?? []) as Entry[]);
+  }
+  useEffect(() => { void load(); }, [profile.id]);
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!content.trim()) { setMessage("Write a few words before saving, or keep this as a quiet draft."); return; }
+    setBusy(true);
+    const { data, error } = selected
+      ? await supabase!.from("diary_entries").update({ title: title.trim() || "A little reflection", content: content.trim() }).eq("id", selected.id).select("id,title,content,mood,created_at").single()
+      : await supabase!.from("diary_entries").insert({ user_id: profile.id, title: title.trim() || "A little reflection", content: content.trim() }).select("id,title,content,mood,created_at").single();
+    if (error) setMessage(error.message);
+    else { setMessage("Your reflection is saved, just for you."); setSelected(null); setTitle(""); setContent(""); await load(); if (data) setSelected(null); }
+    setBusy(false);
+  }
+  function newEntry() { setSelected(null); setTitle(""); setContent(""); setPrompt(prompts[Math.floor(Math.random() * prompts.length)]); setMessage(""); }
+  async function remove(entry: Entry) {
+    if (!window.confirm("Delete this private reflection? This cannot be undone.")) return;
+    const { error } = await supabase!.from("diary_entries").delete().eq("id", entry.id);
+    if (error) setMessage(error.message);
+    else { if (selected?.id === entry.id) newEntry(); await load(); }
+  }
+  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{prompt && !selected && <div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button onClick={() => setPrompt(prompts[Math.floor(Math.random() * prompts.length)])}>Try another <ArrowRight size={12} /></button></div>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b>{entry.title}</b><small>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => void remove(entry)} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div></section>;
+}
+
+function SettingsPage({ profile, session }: { profile: Profile; session: Session }) {
+  const [name, setName] = useState(profile.display_name);
+  const [school, setSchool] = useState(profile.school ?? "");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [invitation, setInvitation] = useState("");
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    const { error } = await supabase!.from("profiles").update({ display_name: name.trim(), school: school.trim() || null }).eq("id", profile.id);
+    if (error) setMessage(error.message);
+    else setMessage("Your profile has been updated.");
+    setBusy(false);
+  }
+  async function changePassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    const { error: verifyError } = await supabase!.auth.signInWithPassword({ email: session.user.email!, password: currentPassword });
+    if (verifyError) { setMessage("Current password did not match."); setBusy(false); return; }
+    const { error } = await supabase!.auth.updateUser({ password: newPassword });
+    if (error) setMessage(error.message);
+    else { setMessage("Password updated."); setCurrentPassword(""); setNewPassword(""); }
+    setBusy(false);
+  }
+  async function uploadAvatar(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) { setMessage("Choose an image smaller than 5 MB."); return; }
+    setAvatarBusy(true);
+    const path = `${profile.id}/${crypto.randomUUID()}`;
+    const { error: uploadError } = await supabase!.storage.from("avatars").upload(path, file, { upsert: true });
+    if (uploadError) { setMessage(uploadError.message); setAvatarBusy(false); return; }
+    const { data } = supabase!.storage.from("avatars").getPublicUrl(path);
+    const { error } = await supabase!.from("profiles").update({ avatar_url: data.publicUrl }).eq("id", profile.id);
+    setMessage(error ? error.message : "Profile photo updated.");
+    setAvatarBusy(false);
+    if (!error) window.location.reload();
+  }
+  async function redeem() {
+    const { error } = await supabase!.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
+    setMessage(error ? error.message : "Your psychologist invitation was accepted. Sign out and back in to refresh your role.");
+  }
+  return <section className="content-page settings-page"><div className="page-heading"><div><span className="eyebrow">YOUR ACCOUNT, YOUR CHOICES</span><h1>Profile & settings<span className="heading-period">.</span></h1><p>Keep your account details up to date and choose what works for you.</p></div><div className="page-heading-art"><Settings size={24} /></div></div><div className="settings-layout"><div className="settings-card"><div className="settings-section-head"><div className="avatar avatar-profile">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(name)}</div><div><h2>Your profile</h2><p>This is how your community sees you.</p></div></div><label className="soft-button photo-button"><Activity size={14} /> {avatarBusy ? "Uploading…" : "Change profile photo"}<input type="file" accept="image/*" onChange={(event) => void uploadAvatar(event.target.files?.[0])} /></label><form className="settings-form" onSubmit={(event) => void saveProfile(event)}><label>Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={70} required /></label><label>Email address<input value={session.user.email ?? ""} readOnly /></label><label>School or community<input value={school} onChange={(event) => setSchool(event.target.value)} placeholder="Optional" maxLength={100} /></label><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save profile"} <Check size={15} /></button></form></div><div className="settings-card"><div className="settings-section-head"><div className="settings-icon"><ShieldCheck size={18} /></div><div><h2>Account security</h2><p>Use a unique password that you don't share.</p></div></div><form className="settings-form" onSubmit={(event) => void changePassword(event)}><label>Current password<div className="password-wrap"><input type={showCurrentPassword ? "text" : "password"} autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /><button type="button" className="password-toggle" onClick={() => setShowCurrentPassword(!showCurrentPassword)} aria-label={showCurrentPassword ? "Hide current password" : "Show current password"}>{showCurrentPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label><label>New password<div className="password-wrap"><input type={showNewPassword ? "text" : "password"} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowNewPassword(!showNewPassword)} aria-label={showNewPassword ? "Hide new password" : "Show new password"}>{showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label><button className="soft-button" disabled={busy}>Update password <ArrowRight size={14} /></button></form>{profile.role !== "psychologist" && profile.role !== "admin" && <div className="redeem-invite"><span className="form-caption">ARE YOU A REGISTERED PSYCHOLOGIST?</span><p>Enter the invitation code provided by the GWIZA administrator.</p><div className="invite-inline"><input value={invitation} onChange={(event) => setInvitation(event.target.value)} placeholder="Invitation code" /><button className="soft-button" onClick={() => void redeem()}>Verify</button></div></div>}</div></div>{message && <div className="form-message success" role="status">{message}</div>}</section>;
+}
+
+function AdminPortal() {
+  const [invitations, setInvitations] = useState<{ id: string; code: string; label: string; used_at: string | null; created_at: string }[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [moods, setMoods] = useState<{
+    school: string;
+    checkin_count: number;
+    average_score: number;
+    score_1: number | null;
+    score_2: number | null;
+    score_3: number | null;
+    score_4: number | null;
+    score_5: number | null;
+  }[]>([]);
+  const [label, setLabel] = useState("");
+  const [email, setEmail] = useState("");
+  const [filterSchool, setFilterSchool] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [period, setPeriod] = useState(30);
+  const [report, setReport] = useState(false);
+  const schools = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
+  const filteredMoods = useMemo(() => moods.filter((item) => filterSchool === "all" || item.school === filterSchool), [moods, filterSchool]);
+  const checkinCount = filteredMoods.reduce((sum, item) => sum + Number(item.checkin_count), 0);
+  const average = checkinCount
+    ? filteredMoods.reduce((sum, item) => sum + Number(item.average_score) * Number(item.checkin_count), 0) / checkinCount
+    : 0;
+  const moodCounts = [1, 2, 3, 4, 5].map((score) => filteredMoods.reduce((sum, item) => sum + Number(item[`score_${score}` as keyof typeof item] ?? 0), 0));
+  const moodTotal = moodCounts.reduce((sum, count) => sum + count, 0);
+  const pieColors = ["#e38e82", "#e6b07f", "#dec56f", "#a6bf78", "#64b982"];
+  let pieStart = 0;
+  const pieGradient = moodTotal
+    ? `conic-gradient(${moodCounts.map((count, index) => {
+      const start = pieStart;
+      pieStart += (count / moodTotal) * 360;
+      return `${pieColors[index]} ${start}deg ${pieStart}deg`;
+    }).join(", ")})`
+    : "conic-gradient(var(--line) 0deg 360deg)";
+  async function load() {
+    const [{ data: inviteData, error: inviteError }, { data: profileData, error: profileError }, { data: moodData, error: moodError }] = await Promise.all([
+      supabase!.from("psychologist_invites").select("id,code,label,used_at,created_at").order("created_at", { ascending: false }),
+      supabase!.from("profiles").select("id,display_name,role,school,avatar_url,created_at").order("created_at", { ascending: false }).limit(1000),
+      supabase!.rpc("admin_school_mood_summary", { days_back: period }),
+    ]);
+    if (inviteError) setMessage(inviteError.message);
+    else setInvitations((inviteData ?? []) as typeof invitations);
+    if (profileError) setMessage(profileError.message);
+    else setProfiles((profileData ?? []) as Profile[]);
+    if (moodError) setMessage(moodError.message);
+    else setMoods((moodData ?? []) as typeof moods);
+  }
+  useEffect(() => { void load(); }, [period]);
+  async function createInvite(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    const code = `GWIZA-${crypto.randomUUID().replace(/-/g, "").toUpperCase()}`;
+    const { error } = await supabase!.from("psychologist_invites").insert({ code, label: label.trim() || "Psychologist", recipient_email: email.trim().toLowerCase() || null });
+    if (error) setMessage(error.message);
+    else { setLabel(""); setEmail(""); setMessage(`Invitation created: ${code}. Share it securely with the named psychologist.`); await load(); }
+    setBusy(false);
+  }
+  async function revokeInvite(inviteId: string) {
+    const { error } = await supabase!.from("psychologist_invites").delete().eq("id", inviteId);
+    if (error) setMessage(error.message);
+    else await load();
+  }
+  async function changeRole(person: Profile, role: AppRole) {
+    const { error } = await supabase!.from("profiles").update({ role }).eq("id", person.id);
+    if (error) setMessage(error.message);
+    else await load();
+  }
+  function printReport() {
+    setReport(true);
+    window.setTimeout(() => window.print(), 100);
+  }
+  return (
+    <section className={`content-page admin-page ${report ? "print-report" : ""}`}>
+      <div className="page-heading admin-heading">
+        <div><span className="eyebrow"><ShieldCheck size={13} /> ADMINISTRATOR WORKSPACE</span><h1>Steady support,<br />informed care<span className="heading-period">.</span></h1><p>Manage the community and review anonymous wellbeing patterns.</p></div>
+        <button className="soft-button print-button" onClick={printReport}><FileDown size={15} /> Print school report</button>
+      </div>
+      {message && <div className="form-message success" role="status">{message}</div>}
+      <div className="admin-metrics">
+        <article><span>COMMUNITY MEMBERS</span><b>{profiles.length}</b><small>Registered accounts</small></article>
+        <article><span>PSYCHOLOGISTS</span><b>{profiles.filter((person) => person.role === "psychologist").length}</b><small>Verified practitioners</small></article>
+        <article><span>CHECK-INS</span><b>{checkinCount}</b><small>In the selected period</small></article>
+        <article><span>AVERAGE MOOD</span><b>{checkinCount ? `${average.toFixed(1)} / 5` : "—"}</b><small>Aggregated responses</small></article>
+      </div>
+      <div className="admin-grid">
+        <section className="admin-card report-card">
+          <div className="admin-card-heading">
+            <div><span className="eyebrow">WELLBEING OVERVIEW</span><h2>Student check-ins</h2></div>
+            <div className="report-controls">
+              <select aria-label="Report period" value={period} onChange={(event) => setPeriod(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>
+              <select aria-label="Filter by school" value={filterSchool} onChange={(event) => setFilterSchool(event.target.value)}><option value="all">All schools</option>{schools.map((school) => <option key={school} value={school}>{school}</option>)}</select>
+            </div>
+          </div>
+          <div className="chart-summary"><span>{filterSchool === "all" ? "All participating schools" : filterSchool}</span><small>Anonymous aggregate · last {period} days · schools with at least 5 participating members</small></div>
+          <div className="report-visuals">
+            <div className="mood-chart" role="img" aria-label="Aggregated mood ratings. Small categories are suppressed for privacy.">
+              {moodCounts.map((count, index) => <div className="chart-column" key={index}><div className="bar-outer"><div className={`bar bar-${index + 1}`} style={{ height: `${count ? Math.max(8, (count / Math.max(...moodCounts, 1)) * 100) : 0}%` }} /><span className="bar-count">{count || ""}</span></div><span className="bar-label">{moodOptions[index].face} {moodOptions[index].label}</span></div>)}
+            </div>
+            <div className="pie-summary"><div className="mood-pie" role="img" aria-label={`Mood distribution chart based on ${moodTotal} unmasked responses.`} style={{ background: pieGradient }}><span>{moodTotal}</span></div><small>Visible responses</small></div>
+          </div>
+          <div className="report-disclaimer"><ShieldCheck size={14} /> Individual check-ins, notes, names, and schools with fewer than five participants are excluded. Small mood categories are hidden.</div>
+          <div className="report-table">
+            <div className="report-table-head"><span>SCHOOL</span><span>CHECK-INS</span><span>AVERAGE MOOD</span></div>
+            {(filterSchool === "all" ? filteredMoods : filteredMoods.filter((item) => item.school === filterSchool)).map((item) => <div className="report-table-row" key={item.school}><span>{item.school}</span><span>{item.checkin_count}</span><span>{Number(item.average_score).toFixed(1)} / 5</span></div>)}
+            {!filteredMoods.length && <div className="subtle-empty">School results appear after at least five people from a school have checked in during this period.</div>}
+          </div>
+        </section>
+        <section className="admin-card invite-card">
+          <div className="admin-card-heading"><div><span className="eyebrow">VERIFIED SUPPORT</span><h2>Psychologist access</h2></div><div className="settings-icon"><ShieldCheck size={17} /></div></div>
+          <p>Issue a single-use code for a registered professional. Never share codes in public chats.</p>
+          <form className="invite-form" onSubmit={(event) => void createInvite(event)}>
+            <label>Psychologist name or label<input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. Dr. A." maxLength={70} /></label>
+            <label>Limit to email <span>(optional)</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="professional@example.com" /></label>
+            <button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Generate invite code"} <Plus size={15} /></button>
+          </form>
+          <div className="invite-list">{invitations.slice(0, 5).map((invite) => <div className="invite-row" key={invite.id}><div><b>{invite.label}</b><code>{invite.code}</code></div>{invite.used_at ? <span className="invite-used">USED</span> : <button className="icon-button" onClick={() => void revokeInvite(invite.id)} title="Revoke code"><X size={14} /></button>}</div>)}{!invitations.length && <div className="subtle-empty">No psychologist invitations yet.</div>}</div>
+          <div className="psychologist-roster">
+            <span className="form-caption">VERIFIED PROFESSIONALS · {profiles.filter((person) => person.role === "psychologist").length}</span>
+            {profiles.filter((person) => person.role === "psychologist").map((person) => <div className="invite-row" key={person.id}><div><b>{person.display_name}</b><small>{person.school || "Verified professional"}</small></div><button className="soft-button danger-action" onClick={() => { if (window.confirm(`Remove psychologist access for ${person.display_name}?`)) void changeRole(person, "student"); }}>Revoke</button></div>)}
+            {!profiles.some((person) => person.role === "psychologist") && <div className="subtle-empty">No verified psychologists yet.</div>}
+          </div>
+        </section>
+      </div>
+      <section className="admin-card member-admin">
+        <div className="admin-card-heading"><div><span className="eyebrow">COMMUNITY CARE</span><h2>Members</h2></div><span className="members-count">{profiles.length} accounts</span></div>
+        <div className="member-table">{profiles.slice(0, 12).map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || "Isomo community"}</small></div><select aria-label={`Role for ${person.display_name}`} value={person.role} disabled={person.role === "admin"} onChange={(event) => void changeRole(person, event.target.value as AppRole)}>{roleOptions.filter((option) => option.value !== "psychologist" || person.role === "psychologist").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}{person.role === "admin" && <option value="admin">Administrator</option>}</select></div>)}{profiles.length > 12 && <p className="member-more">Showing 12 of {profiles.length} members.</p>}</div>
+      </section>
+      <AdminGroupManager profiles={profiles} onNotice={setMessage} />
+      <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Anonymous school-level results suppress groups smaller than five participants.</p>
+    </section>
+  );
+}
+
+function AdminGroupManager({ profiles, onNotice }: { profiles: Profile[]; onNotice: (message: string) => void }) {
+  const [groups, setGroups] = useState<Conversation[]>([]);
+  const [selected, setSelected] = useState<Conversation | null>(null);
+  const [members, setMembers] = useState<{ user_id: string; display_name: string | null }[]>([]);
+  const [newMember, setNewMember] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function loadGroups() {
+    const { data, error } = await supabase!.from("conversations").select("*").in("kind", ["group", "anonymous"]).order("created_at", { ascending: false });
+    if (error) onNotice(error.message);
+    else setGroups((data ?? []) as Conversation[]);
+  }
+  async function loadMembers(group: Conversation) {
+    const { data, error } = await supabase!.from("conversation_members").select("user_id,display_name").eq("conversation_id", group.id);
+    if (error) onNotice(error.message);
+    else setMembers((data ?? []) as typeof members);
+  }
+  useEffect(() => { void loadGroups(); }, []);
+  useEffect(() => { if (selected) { setNewTitle(selected.title ?? ""); void loadMembers(selected); } }, [selected?.id]);
+
+  async function saveTitle() {
+    if (!selected || !newTitle.trim()) return;
+    const { error } = await supabase!.from("conversations").update({ title: newTitle.trim() }).eq("id", selected.id);
+    if (error) onNotice(error.message);
+    else { onNotice("Group title updated."); await loadGroups(); }
+  }
+  async function addMember() {
+    if (!selected || !newMember) return;
+    setBusy(true);
+    const displayName = selected.kind === "anonymous" ? `Quiet friend ${Math.floor(1000 + Math.random() * 9000)}` : null;
+    const { error } = await supabase!.from("conversation_members").insert({
+      conversation_id: selected.id, user_id: newMember, display_name: displayName,
+    });
+    if (error) onNotice(error.message);
+    else { setNewMember(""); await loadMembers(selected); }
+    setBusy(false);
+  }
+  async function removeMember(userId: string) {
+    if (!selected || !window.confirm("Remove this member from the selected circle?")) return;
+    const { error } = await supabase!.from("conversation_members").delete().eq("conversation_id", selected.id).eq("user_id", userId);
+    if (error) onNotice(error.message);
+    else await loadMembers(selected);
+  }
+  async function clearMessages() {
+    if (!selected || !window.confirm("Delete all messages in this circle? This cannot be undone.")) return;
+    const { error } = await supabase!.from("messages").delete().eq("conversation_id", selected.id);
+    if (error) onNotice(error.message);
+    else onNotice("Messages deleted from this circle.");
+  }
+  async function deleteGroup() {
+    if (!selected || selected.kind === "anonymous" || !window.confirm(`Permanently delete "${selected.title}" and its messages?`)) return;
+    const { error } = await supabase!.from("conversations").delete().eq("id", selected.id);
+    if (error) onNotice(error.message);
+    else { setSelected(null); setMembers([]); await loadGroups(); }
+  }
+
+  return (
+    <section className="admin-card member-admin">
+      <div className="admin-card-heading"><div><span className="eyebrow">GROUP OVERSIGHT</span><h2>Circles & moderation</h2></div><span className="members-count">{groups.length} groups</span></div>
+      <div className="group-admin-layout">
+        <div className="group-admin-list">
+          {groups.map((group) => (
+            <button key={group.id} className={`group-admin-row ${selected?.id === group.id ? "selected" : ""}`} onClick={() => setSelected(group)}>
+              <span className="conversation-avatar">{group.kind === "anonymous" ? <ShieldCheck size={15} /> : <Users size={15} />}</span>
+              <span><b>{group.title || "Support group"}</b><small>{group.kind === "anonymous" ? "Anonymous circle · protected" : "Member group"}</small></span>
+            </button>
+          ))}
+          {!groups.length && <div className="subtle-empty">No support groups are available.</div>}
+        </div>
+        {selected ? (
+          <div className="group-admin-details">
+            <div className="group-title-edit"><input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} maxLength={70} aria-label="Group name" readOnly={selected.kind === "anonymous"} />{selected.kind !== "anonymous" && <button className="soft-button" onClick={() => void saveTitle()}>Save name</button>}</div>
+            <div className="group-admin-actions"><span className="form-caption">{members.length} MEMBERS</span><button className="soft-button danger-action" onClick={() => void clearMessages()}>Clear messages</button>{selected.kind !== "anonymous" && <button className="soft-button danger-action" onClick={() => void deleteGroup()}>Delete group</button>}</div>
+            <div className="group-add-member"><select value={newMember} onChange={(event) => setNewMember(event.target.value)} aria-label="Add a member"><option value="">Select a community member</option>{profiles.filter((person) => !members.some((member) => member.user_id === person.id)).map((person) => <option key={person.id} value={person.id}>{person.display_name}</option>)}</select><button className="soft-button" disabled={!newMember || busy} onClick={() => void addMember()}><Plus size={13} /> Add</button></div>
+            <div className="group-member-list">{members.map((member) => {
+              const person = profiles.find((item) => item.id === member.user_id);
+              const label = selected.kind === "anonymous" ? member.display_name || "Quiet friend" : person?.display_name || "Community member";
+              return <div className="group-member-row" key={member.user_id}><span className="avatar avatar-mini">{initials(label)}</span><span>{label}{selected.kind !== "anonymous" && person?.role === "psychologist" && <small> · Psychologist</small>}</span><button className="icon-button" onClick={() => void removeMember(member.user_id)} aria-label={`Remove ${label}`}><X size={14} /></button></div>;
+            })}</div>
+          </div>
+        ) : <div className="group-admin-placeholder">Choose a group to review its members or moderate its messages.</div>}
+      </div>
+    </section>
+  );
+}

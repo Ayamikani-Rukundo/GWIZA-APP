@@ -1,0 +1,17 @@
+{
+  "name": "GWIZA — Isomo peer support",
+  "short_name": "GWIZA",
+  "description": "A private, welcoming peer-support space for the Isomo Academy community.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8faf8",
+  "theme_color": "#f8faf8",
+  "icons": [
+    {
+      "src": "/gwiza-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
