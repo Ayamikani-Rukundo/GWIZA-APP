@@ -1,6 +1,6 @@
-# GWIZA Android app
+# GWIZA APP Android app
 
-This is the native Android client, with its own mobile navigation, touch-sized controls, secure local authentication storage, check-ins, private journal, community chats, group creation, profile settings, and profile-photo upload. It connects to the same Supabase backend and SQL migration as the web/PWA app.
+This is the native Android client, with its own mobile navigation, touch-sized controls, secure local authentication storage, check-ins, private journal, community chats, group creation, profile settings, and profile-photo upload. It connects to the same Supabase backend as the web/PWA app. Apply all SQL migrations in order to enable the latest messaging actions and privacy-preserving read status.
 
 For local development, configure the Supabase URL and public anon key in the root `.env.local`, install this app's packages with `npm install --prefix mobile`, and run `npm run mobile:android` (Android Studio/SDK required).
 

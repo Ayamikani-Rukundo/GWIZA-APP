@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "GWIZA",
-    "slug": "gwiza-peer-support",
+    "name": "GWIZA APP",
+    "slug": "gwiza-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -12,7 +12,7 @@
       "backgroundColor": "#f8faf8"
     },
     "android": {
-      "package": "rw.isomo.gwiza",
+      "package": "rw.gwiza.app",
       "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "foregroundImage": "assets/gwiza-logo.png",

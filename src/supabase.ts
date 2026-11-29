@@ -35,7 +35,23 @@ export interface ChatMessage {
   sender_alias?: string | null;
   body: string;
   created_at: string;
+  edited_at?: string | null;
+  is_forwarded?: boolean;
+  reply_to_id?: string | null;
   profiles?: Pick<Profile, "display_name" | "avatar_url"> | null;
+}
+
+export interface MessageReaction {
+  message_id: string;
+  emoji: string;
+  reaction_count: number;
+  reacted_by_me: boolean;
+}
+
+export interface MessageDelivery {
+  message_id: string;
+  recipient_count: number;
+  read_count: number;
 }
 
 export function getErrorMessage(error: unknown): string {

@@ -42,6 +42,14 @@ const client = createClient(supabaseUrl, serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 
+const { error: bootstrapFunctionError } = await client.rpc("provision_gwiza_admin", {
+  target_user_id: null,
+  admin_display_name: "GWIZA Administrator",
+});
+if (!bootstrapFunctionError?.message.includes("A valid account and administrator display name are required.")) {
+  throw new Error("Run the latest Supabase migration before provisioning the administrator account.");
+}
+
 const { data: users, error: listError } = await client.auth.admin.listUsers({ page: 1, perPage: 1000 });
 if (listError) throw new Error(`Could not check for the administrator account: ${listError.message}`);
 
@@ -52,7 +60,7 @@ if (existing) {
   const { error } = await client.auth.admin.updateUserById(existing.id, {
     password,
     email_confirm: true,
-    user_metadata: { ...existing.user_metadata, display_name: "M. Joseph", school: "Isomo Academy" },
+    user_metadata: { ...existing.user_metadata, display_name: "GWIZA Administrator", school: null, role: "other" },
   });
   if (error) throw new Error(`Could not update the administrator account: ${error.message}`);
 } else {
@@ -60,7 +68,7 @@ if (existing) {
     email,
     password,
     email_confirm: true,
-    user_metadata: { display_name: "M. Joseph", school: "Isomo Academy" },
+    user_metadata: { display_name: "GWIZA Administrator", school: null, role: "other" },
   });
   if (error) throw new Error(`Could not create the administrator account: ${error.message}`);
   userId = data.user.id;
@@ -68,12 +76,10 @@ if (existing) {
 
 if (!userId) throw new Error("Supabase did not return the administrator account ID.");
 
-const { error: profileError } = await client.from("profiles").upsert({
-  id: userId,
-  display_name: "M. Joseph",
-  role: "admin",
-  school: "Isomo Academy",
-}, { onConflict: "id" });
-if (profileError) throw new Error(`The administrator account exists, but its profile could not be promoted: ${profileError.message}`);
+const { error: profileError } = await client.rpc("provision_gwiza_admin", {
+  target_user_id: userId,
+  admin_display_name: "GWIZA Administrator",
+});
+if (profileError) throw new Error(`The administrator account exists, but its profile could not be promoted. Run the latest SQL migration, then try again: ${profileError.message}`);
 
-console.log(`Administrator account is ready for ${email}. Sign in and change its password in Profile & settings.`);
+console.log("GWIZA administrator account is provisioned. Sign in and change the password in Profile & settings.");

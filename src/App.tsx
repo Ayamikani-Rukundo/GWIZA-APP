@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, Check,
-  CircleHelp, Compass, Download, Eye, EyeOff, FileDown, Flame, Heart,
-  LogOut, Menu, MessageCircle, Moon, MoreHorizontal, Plus, Search,
-  Send, Settings, ShieldCheck, Sun, Users, X,
+  CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
+  FileDown, Flame, Forward, Heart, LogOut, Menu, MessageCircle, Moon,
+  MoreHorizontal, Pencil, Plus, Search, Send, Settings, ShieldCheck, Smile,
+  Sun, Trash2, Users, X,
 } from "lucide-react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
-import type { AppRole, ChatMessage, Conversation, Profile } from "./supabase";
+import type { AppRole, ChatMessage, Conversation, MessageDelivery, MessageReaction, Profile } from "./supabase";
 
 type AuthMode = "signin" | "signup";
 type View = "chats" | "checkin" | "journal" | "people" | "settings" | "admin";
@@ -115,15 +116,16 @@ export default function App() {
   if (session && !profile) {
     return <div className="loading-screen"><div className="loading-mark">g</div><span>{notice || "Preparing your private space…"}</span></div>;
   }
-  return <Landing dark={dark} onToggleTheme={toggleTheme} installPrompt={installPrompt} notice={notice} onNotice={setNotice} />;
+  return <Landing dark={dark} onToggleTheme={toggleTheme} installPrompt={installPrompt} onInstallConsumed={() => setInstallPrompt(null)} notice={notice} onNotice={setNotice} />;
 }
 
 function Landing({
-  dark, onToggleTheme, installPrompt, notice, onNotice,
+  dark, onToggleTheme, installPrompt, onInstallConsumed, notice, onNotice,
 }: {
   dark: boolean;
   onToggleTheme: () => void;
   installPrompt: InstallEvent | null;
+  onInstallConsumed: () => void;
   notice: string;
   onNotice: (message: string) => void;
 }) {
@@ -132,6 +134,7 @@ function Landing({
   const [formBusy, setFormBusy] = useState(false);
   const [formMessage, setFormMessage] = useState("");
   const [showGuide, setShowGuide] = useState<"phone" | "desktop" | null>(null);
+  const [installMessage, setInstallMessage] = useState("");
   const [role, setRole] = useState<AppRole>("student");
   const [form, setForm] = useState({ email: "", password: "", name: "", school: "", invitation: "" });
   const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim();
@@ -178,72 +181,70 @@ function Landing({
 
   async function startInstall() {
     if (!installPrompt) {
-      setFormMessage("To install on desktop, open this page in Chrome or Edge, then use the install icon in the address bar or your browser menu.");
+      setInstallMessage("Open this page in Chrome or Edge, then choose Install app from the address-bar icon or browser menu.");
       return;
     }
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
+    try {
+      await installPrompt.prompt();
+      const { outcome } = await installPrompt.userChoice;
+      setInstallMessage(outcome === "accepted" ? "GWIZA APP is installing. Pin it from the taskbar or dock for quick access." : "No problem. You can install GWIZA APP later from your browser menu.");
+      onInstallConsumed();
+    } catch (error) {
+      setInstallMessage(`The browser could not start installation: ${getErrorMessage(error)}`);
+    }
   }
 
   return (
     <main className="landing">
       <section className="welcome-panel">
-        <div className="brand-row">
-          <img className="brand-logo" src="/gwiza-logo.png" alt="GWIZA" />
-          <span className="brand-name">GWIZA<span className="brand-dot">.</span></span>
-          <button className="icon-button welcome-theme" onClick={onToggleTheme} aria-label="Toggle color theme">
-            {dark ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-        </div>
-        <div className="welcome-copy">
-          <div className="eyebrow"><span className="eyebrow-line" /> ISOMO ACADEMY · PEER SUPPORT</div>
-          <h1>You don't have to<br /><span>carry it alone.</span></h1>
-          <p className="welcome-description">A thoughtful, private place to check in, write things out, and connect with people who understand.</p>
-          <div className="welcome-points">
-            <span><ShieldCheck size={15} /> Share at your own pace</span>
-            <span><MessageCircle size={15} /> Find your support circle</span>
-            <span><Heart size={15} /> Made for Isomo</span>
-          </div>
-          <p className="safety-note">GWIZA offers peer support, not diagnosis or emergency care. If you feel unsafe or need urgent help, contact a trusted adult, school counsellor, or local emergency services.</p>
-        </div>
-        <div className="install-pointers" aria-hidden="true">
-          <div className="install-pointer"><span>DESKTOP APP</span><div><Flame className="pointer-flame" size={20} /><ArrowDown className="pointer-arrow" size={30} strokeWidth={3} /><Flame className="pointer-flame" size={20} /></div></div>
-          <div className="install-pointer"><span>ANDROID APK</span><div><Flame className="pointer-flame" size={20} /><ArrowDown className="pointer-arrow" size={30} strokeWidth={3} /><Flame className="pointer-flame" size={20} /></div></div>
-        </div>
-        <div className="install-actions">
-          <button className={`install-card ${showGuide === "desktop" ? "selected" : ""}`} onClick={() => setShowGuide(showGuide === "desktop" ? null : "desktop")}>
-            <span className="install-card-icon"><Download size={18} /></span>
-            <span><strong>Use on desktop</strong><small>Install the web app</small></span>
-            <ArrowRight size={16} className="install-arrow" />
-          </button>
-          <button className={`install-card ${showGuide === "phone" ? "selected" : ""}`} onClick={() => setShowGuide(showGuide === "phone" ? null : "phone")}>
-            <span className="install-card-icon phone-icon"><Activity size={18} /></span>
-            <span><strong>Use on phone</strong><small>Android application</small></span>
-            <ArrowRight size={16} className="install-arrow" />
-          </button>
-        </div>
-        {showGuide && (
-          <div className="install-guide">
-            <button className="icon-button guide-close" onClick={() => setShowGuide(null)} aria-label="Close install instructions"><X size={15} /></button>
-            <span className="eyebrow">{showGuide === "desktop" ? "DESKTOP · WINDOWS / MAC" : "ANDROID · PHONE"}</span>
-            {showGuide === "desktop" ? (
-              <>
-                <p>Install GWIZA as an app window that stays connected to the latest web version.</p>
-                <button className="text-action" onClick={() => void startInstall()}><Download size={14} /> {installPrompt ? "Install GWIZA" : "Show browser install steps"}</button>
-                <small>In Chrome or Edge, choose Install app from the address-bar icon or browser menu. Pin it from the taskbar or dock.</small>
-              </>
-            ) : (
-              <>
-                <p>Get the latest Android release from the project’s release page.</p>
-                {androidUrl
-                  ? <a className="text-action" href={androidUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={14} /> Download Android app</a>
-                  : <small>The release download link will appear here once <code>VITE_ANDROID_APK_URL</code> is configured for deployment.</small>}
-                <small>Open the APK, allow installation for your browser if Android asks, and tap Install. Only install releases published by GWIZA.</small>
-              </>
-            )}
-          </div>
+        {showGuide ? (
+          <InstallGuide
+            kind={showGuide}
+            androidUrl={androidUrl}
+            installAvailable={Boolean(installPrompt)}
+            message={installMessage}
+            onBack={() => { setShowGuide(null); setInstallMessage(""); }}
+            onInstall={() => void startInstall()}
+          />
+        ) : (
+          <>
+            <div className="brand-row">
+              <img className="brand-logo" src="/gwiza-logo.png" alt="GWIZA APP" />
+              <span className="brand-name">GWIZA APP<span className="brand-dot">.</span></span>
+              <button className="icon-button welcome-theme" onClick={onToggleTheme} aria-label="Toggle color theme">
+                {dark ? <Sun size={17} /> : <Moon size={17} />}
+              </button>
+            </div>
+            <div className="welcome-copy">
+              <div className="eyebrow"><span className="eyebrow-line" /> A CALMER SPACE TO CONNECT</div>
+              <h1>You don't have to<br /><span>carry it alone.</span></h1>
+              <p className="welcome-description">A thoughtful, private place to check in, write things out, and connect with people who understand.</p>
+              <div className="welcome-points">
+                <span><ShieldCheck size={15} /> Share at your own pace</span>
+                <span><MessageCircle size={15} /> Find your support circle</span>
+                <span><Heart size={15} /> A little care, every day</span>
+              </div>
+              <p className="safety-note">GWIZA APP offers peer support, not diagnosis or emergency care. If you feel unsafe or need urgent help, contact a trusted adult, school counsellor, or local emergency services.</p>
+            </div>
+            <div className="install-pointers" aria-hidden="true">
+              <div className="install-pointer"><span>DESKTOP</span><div><Flame className="pointer-flame" size={34} /><ArrowDown className="pointer-arrow" size={66} strokeWidth={3} /><Flame className="pointer-flame" size={34} /></div></div>
+              <div className="install-pointer"><span>ANDROID PHONE</span><div><Flame className="pointer-flame" size={34} /><ArrowDown className="pointer-arrow" size={66} strokeWidth={3} /><Flame className="pointer-flame" size={34} /></div></div>
+            </div>
+            <div className="install-actions">
+              <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("desktop"); }}>
+                <span className="install-card-icon"><Download size={18} /></span>
+                <span><strong>Use on desktop</strong><small>Install the web app</small></span>
+                <ArrowRight size={16} className="install-arrow" />
+              </button>
+              <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("phone"); }}>
+                <span className="install-card-icon phone-icon"><Activity size={18} /></span>
+                <span><strong>Use on phone</strong><small>Get the Android app</small></span>
+                <ArrowRight size={16} className="install-arrow" />
+              </button>
+            </div>
+            <div className="welcome-footer"><span>✦</span> You choose what to share. Listening is support, too.</div>
+          </>
         )}
-        <div className="welcome-footer"><span>✦</span> You choose what to share. Listening is support, too.</div>
       </section>
 
       <section className="auth-panel">
@@ -252,7 +253,7 @@ function Landing({
           <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle color theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
         </div>
         <div className="auth-content">
-          <div className="auth-mark">gwiza <span>community</span></div>
+          <div className="auth-mark">GWIZA APP <span>peer support</span></div>
           <h2>{mode === "signin" ? "Welcome back." : "A space for you."}</h2>
           <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : "Create a private community account."}</p>
           <div className="auth-tabs" role="tablist">
@@ -281,6 +282,59 @@ function Landing({
         </div>
       </section>
     </main>
+  );
+}
+
+function InstallGuide({
+  kind, androidUrl, installAvailable, message, onBack, onInstall,
+}: {
+  kind: "phone" | "desktop";
+  androidUrl: string | undefined;
+  installAvailable: boolean;
+  message: string;
+  onBack: () => void;
+  onInstall: () => void;
+}) {
+  const isPhone = kind === "phone";
+  const steps = isPhone
+    ? ["Download the latest GWIZA APK.", "Open the file and allow this source if Android asks.", "Tap Install, then open GWIZA APP."]
+    : ["Choose Install GWIZA APP below or open your browser menu.", "Confirm Install in Chrome or Edge.", "Pin GWIZA APP to your taskbar or dock."];
+
+  return (
+    <div className={`install-guide-page ${isPhone ? "phone-guide" : "desktop-guide"}`}>
+      <header className="guide-topbar">
+        <button className="guide-back" onClick={onBack}><ArrowLeft size={15} /> Back</button>
+        <span className="guide-brand"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</span>
+      </header>
+      <div className="guide-main">
+        <div className={`guide-device ${isPhone ? "phone-device" : "desktop-device"}`} aria-hidden="true">
+          <div className="device-screen">
+            <div className="device-topline"><span /><span /></div>
+            <div className="device-app-icon"><img src="/gwiza-logo.png" alt="" /></div>
+            <b>GWIZA APP</b>
+            <small>A space to share</small>
+            <div className="device-status"><span /> Ready when you are</div>
+          </div>
+          <span className="device-flame flame-one"><Flame size={24} /></span>
+          <span className="device-flame flame-two"><Flame size={18} /></span>
+        </div>
+        <div className="guide-copy">
+          <span className="guide-kicker">{isPhone ? "ANDROID · PRIVATE SUPPORT IN YOUR POCKET" : "DESKTOP · YOUR SPACE, ONE CLICK AWAY"}</span>
+          <h1>{isPhone ? <>A little space,<br /><span>wherever you are.</span></> : <>Make room for<br /><span>what matters.</span></>}</h1>
+          <p>{isPhone ? "Install the GWIZA Android app for a focused, phone-first way to check in and connect." : "Install GWIZA APP as a desktop app. It opens in its own window and stays connected to the latest web experience."}</p>
+          {isPhone
+            ? androidUrl
+              ? <a className="guide-primary" href={androidUrl} target="_blank" rel="noreferrer"><ArrowDownToLine size={17} /> Download the Android APK</a>
+              : <div className="guide-unavailable"><CircleHelp size={16} /><span>The APK release link is not configured yet. Once the release is published, this button will download it.</span></div>
+            : <button className="guide-primary" onClick={onInstall}><Download size={17} /> {installAvailable ? "Install GWIZA APP" : "Show browser install steps"}</button>}
+          {message && <p className="guide-message" role="status">{message}</p>}
+          <p className="guide-note"><ShieldCheck size={14} /> Install only releases published by GWIZA APP.</p>
+        </div>
+      </div>
+      <div className="guide-steps">
+        {steps.map((step, index) => <div className="guide-step" key={step}><span>0{index + 1}</span><p>{step}</p></div>)}
+      </div>
+    </div>
   );
 }
 
@@ -358,12 +412,12 @@ function Workspace({
     <div className="app-shell">
       <header className="mobile-header">
         <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
-        <div className="mobile-brand"><img src="/gwiza-logo.png" alt="" /> GWIZA</div>
+        <div className="mobile-brand"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</div>
         <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
       </header>
       <aside className={`sidebar ${mobileNav ? "nav-open" : ""}`}>
-        <div className="sidebar-brand"><img src="/gwiza-logo.png" alt="" /><span>gwiza<span className="brand-dot">.</span></span><button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button></div>
-        <div className="sidebar-community"><span className="community-dot" /> ISOMO COMMUNITY</div>
+        <div className="sidebar-brand"><img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span><button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button></div>
+        <div className="sidebar-community"><span className="community-dot" /> GWIZA COMMUNITY</div>
         <div className="side-nav">
           <span className="nav-caption">YOUR SPACE</span>
           {nav.map(({ key, label, icon: Icon }) => (
@@ -456,7 +510,7 @@ function Messages({
         </div>
         <p className="peer-note">Peer support helps us listen to each other. Psychologists can offer professional care.</p>
       </section>
-      {active ? <ChatWindow key={active.id} profile={profile} conversation={active} onBack={() => setActive(null)} onNotice={onNotice} /> : (
+      {active ? <ChatWindow key={active.id} profile={profile} conversation={active} conversations={conversations} onBack={() => setActive(null)} /> : (
         <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><span className="eyebrow">A LITTLE SPACE, JUST FOR YOU</span><h2>Start with a hello.<br /><span>Or just listen.</span></h2><p>Choose a conversation or reach out to someone from your community. Your words are yours to share.</p><button className="soft-button" onClick={() => void refresh()}><Compass size={15} /> Refresh conversations</button><div className="chat-tip"><ShieldCheck size={15} /><span>Take your time. You never have to share more than feels right.</span></div></section>
       )}
       {showNewGroup && <NewGroup people={people} onClose={() => setShowNewGroup(false)} onCreated={(conversation) => { setShowNewGroup(false); setActive(conversation); void refresh(); }} onNotice={onNotice} />}
@@ -464,40 +518,118 @@ function Messages({
   );
 }
 
-function ChatWindow({ profile, conversation, onBack, onNotice }: { profile: Profile; conversation: Conversation; onBack: () => void; onNotice: (message: string) => void }) {
+function ChatWindow({
+  profile, conversation, conversations, onBack,
+}: {
+  profile: Profile;
+  conversation: Conversation;
+  conversations: Conversation[];
+  onBack: () => void;
+}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [members, setMembers] = useState<Record<string, string>>({});
-  const [myAlias, setMyAlias] = useState("");
+  const [myMessageIds, setMyMessageIds] = useState<Set<string>>(() => new Set());
+  const [reactions, setReactions] = useState<Record<string, MessageReaction[]>>({});
+  const [delivery, setDelivery] = useState<Record<string, MessageDelivery>>({});
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editingId, setEditingId] = useState("");
+  const [editDraft, setEditDraft] = useState("");
+  const [menuMessageId, setMenuMessageId] = useState("");
+  const [emojiPickerId, setEmojiPickerId] = useState("");
+  const [forwardId, setForwardId] = useState("");
+  const [busyMessageId, setBusyMessageId] = useState("");
   const [errorText, setErrorText] = useState("");
+  const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
 
   useEffect(() => {
     let active = true;
+    const messageFields = conversation.kind === "anonymous"
+      ? "id,conversation_id,sender_id,sender_alias,body,created_at,edited_at,is_forwarded,reply_to_id"
+      : "id,conversation_id,sender_id,sender_alias,body,created_at,edited_at,is_forwarded,reply_to_id,profiles(display_name,avatar_url)";
+
+    const refreshFeatures = async () => {
+      try {
+        const [reactionResult, deliveryResult, ownedResult] = await Promise.all([
+          supabase!.rpc("get_gwiza_reaction_summary", { target_conversation_id: conversation.id }),
+          supabase!.rpc("get_gwiza_delivery_summary", { target_conversation_id: conversation.id }),
+          supabase!.rpc("get_gwiza_my_message_ids", { target_conversation_id: conversation.id }),
+        ]);
+        if (!active) return;
+        if (reactionResult.error) setErrorText(reactionResult.error.message);
+        else {
+          const byMessage: Record<string, MessageReaction[]> = {};
+          for (const reaction of (reactionResult.data ?? []) as MessageReaction[]) {
+            (byMessage[reaction.message_id] ??= []).push(reaction);
+          }
+          setReactions(byMessage);
+        }
+        if (deliveryResult.error) setErrorText(deliveryResult.error.message);
+        else {
+          const byMessage = Object.fromEntries(
+            ((deliveryResult.data ?? []) as MessageDelivery[]).map((status) => [status.message_id, status]),
+          );
+          setDelivery(byMessage);
+        }
+        if (ownedResult.error) setErrorText(ownedResult.error.message);
+        else setMyMessageIds(new Set(((ownedResult.data ?? []) as { message_id: string }[]).map((item) => item.message_id)));
+      } catch (error) {
+        if (active) setErrorText(`Message status could not be refreshed: ${getErrorMessage(error)}`);
+      }
+    };
+
+    const markRead = async () => {
+      try {
+        const { error } = await supabase!.rpc("mark_gwiza_conversation_read", { target_conversation_id: conversation.id });
+        if (!active) return;
+        if (error) setErrorText(error.message);
+        else await refreshFeatures();
+      } catch (error) {
+        if (active) setErrorText(`Read status could not be updated: ${getErrorMessage(error)}`);
+      }
+    };
+
     const load = async () => {
-      const messageFields = conversation.kind === "anonymous"
-        ? "id,conversation_id,sender_id,sender_alias,body,created_at"
-        : "id,conversation_id,sender_id,sender_alias,body,created_at,profiles(display_name,avatar_url)";
       const { data, error } = await supabase!.from("messages").select(messageFields).eq("conversation_id", conversation.id).order("created_at", { ascending: true }).limit(200);
       if (!active) return;
       if (error) { setErrorText(error.message); }
       else setMessages((data ?? []) as unknown as ChatMessage[]);
       const { data: memberData, error: memberError } = await supabase!.from("conversation_members").select("user_id,display_name").eq("conversation_id", conversation.id);
-      if (!memberError) {
+      if (!active) return;
+      if (memberError) setErrorText(memberError.message);
+      else {
         setMembers(Object.fromEntries((memberData ?? []).map((member) => [member.user_id, member.display_name || "A community member"])));
-        setMyAlias(memberData?.find((member) => member.user_id === profile.id)?.display_name ?? "");
       }
       setLoading(false);
+      if (!error) await markRead();
     };
     void load();
     const channel = supabase!.channel(`chat-${conversation.id}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversation.id}` }, (payload) => {
         const nextMessage = payload.new as ChatMessage;
         setMessages((current) => current.some((message) => message.id === nextMessage.id) ? current : [...current, nextMessage]);
-      }).subscribe();
-    return () => { active = false; void supabase!.removeChannel(channel); };
-  }, [conversation.id]);
+        void markRead();
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: `conversation_id=eq.${conversation.id}` }, (payload) => {
+        const updated = payload.new as ChatMessage;
+        setMessages((current) => current.map((message) => message.id === updated.id ? { ...message, body: updated.body, edited_at: updated.edited_at } : message));
+      })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages", filter: `conversation_id=eq.${conversation.id}` }, (payload) => {
+        const removedId = (payload.old as { id?: string }).id;
+        if (removedId) setMessages((current) => current.filter((message) => message.id !== removedId));
+      })
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setErrorText("Live chat updates are temporarily unavailable. The conversation will still refresh.");
+      });
+    const refreshTimer = window.setInterval(() => { void refreshFeatures(); }, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+      void supabase!.removeChannel(channel);
+    };
+  }, [conversation.id, conversation.kind, profile.id]);
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -506,25 +638,111 @@ function ChatWindow({ profile, conversation, onBack, onNotice }: { profile: Prof
     if (body.length > 4000) { setErrorText("Messages can be up to 4,000 characters."); return; }
     setBusy(true);
     setErrorText("");
-    const { data, error } = await supabase!.from("messages").insert({
-      conversation_id: conversation.id, sender_id: profile.id, body,
-    }).select("id,conversation_id,sender_id,sender_alias,body,created_at").single();
-    if (error) setErrorText(error.message);
-    else {
+    try {
+      const { data, error } = await supabase!.from("messages").insert({
+        conversation_id: conversation.id,
+        sender_id: profile.id,
+        body,
+        reply_to_id: replyTo?.id ?? null,
+      }).select("id,conversation_id,sender_id,sender_alias,body,created_at,edited_at,is_forwarded,reply_to_id").single();
+      if (error) throw error;
       setDraft("");
+      setReplyTo(null);
       setMessages((current) => current.some((message) => message.id === data.id) ? current : [...current, data as ChatMessage]);
+    } catch (error) {
+      setErrorText(getErrorMessage(error));
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
+  }
+
+  async function reactTo(messageId: string, emoji: string) {
+    setBusyMessageId(messageId);
+    setErrorText("");
+    try {
+      const { error } = await supabase!.rpc("toggle_gwiza_message_reaction", { target_message_id: messageId, selected_emoji: emoji });
+      if (error) setErrorText(error.message);
+      else {
+        const { data, error: loadError } = await supabase!.rpc("get_gwiza_reaction_summary", { target_conversation_id: conversation.id });
+        if (loadError) setErrorText(loadError.message);
+        else {
+          const byMessage: Record<string, MessageReaction[]> = {};
+          for (const reaction of (data ?? []) as MessageReaction[]) (byMessage[reaction.message_id] ??= []).push(reaction);
+          setReactions(byMessage);
+        }
+      }
+    } catch (error) {
+      setErrorText(getErrorMessage(error));
+    } finally {
+      setEmojiPickerId("");
+      setBusyMessageId("");
+    }
+  }
+
+  async function saveEdit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = editDraft.trim();
+    if (!body || !editingId) return;
+    setBusyMessageId(editingId);
+    try {
+      const { data, error } = await supabase!.rpc("edit_gwiza_message", { target_message_id: editingId, replacement_body: body });
+      if (error) setErrorText(error.message);
+      else {
+        const editedAt = data as string;
+        setMessages((current) => current.map((message) => message.id === editingId ? { ...message, body, edited_at: editedAt } : message));
+        setEditingId("");
+        setEditDraft("");
+        setMenuMessageId("");
+      }
+    } catch (error) {
+      setErrorText(getErrorMessage(error));
+    } finally {
+      setBusyMessageId("");
+    }
+  }
+
+  async function deleteMessage(messageId: string) {
+    if (!window.confirm("Delete this message for everyone? This cannot be undone.")) return;
+    setBusyMessageId(messageId);
+    try {
+      const { error } = await supabase!.rpc("delete_gwiza_message", { target_message_id: messageId });
+      if (error) setErrorText(error.message);
+      else setMessages((current) => current.filter((message) => message.id !== messageId));
+    } catch (error) {
+      setErrorText(getErrorMessage(error));
+    } finally {
+      setBusyMessageId("");
+      setMenuMessageId("");
+    }
+  }
+
+  async function forwardMessage(messageId: string, destinationId: string) {
+    if (!destinationId) return;
+    setBusyMessageId(messageId);
+    try {
+      const { error } = await supabase!.rpc("forward_gwiza_message", {
+        source_message_id: messageId,
+        destination_conversation_id: destinationId,
+      });
+      if (error) setErrorText(error.message);
+      else setForwardId("");
+    } catch (error) {
+      setErrorText(getErrorMessage(error));
+    } finally {
+      setBusyMessageId("");
+      setMenuMessageId("");
+    }
   }
 
   const title = conversation.kind === "anonymous" ? "The anonymous circle" : conversation.title || "Support conversation";
+  const destinations = conversations.filter((item) => item.id !== conversation.id);
+  const addEmoji = (emoji: string) => setDraft((current) => `${current}${emoji}`);
   return (
     <section className="chat-window">
       <header className="chat-header">
         <button className="icon-button chat-back" onClick={onBack} aria-label="Back to conversations"><ArrowLeft size={18} /></button>
         <div className={`conversation-avatar chat-header-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={17} /> : initials(title)}</div>
         <div className="chat-title"><b>{title}</b><small><span className="online-dot" /> {conversation.kind === "anonymous" ? "You are sharing anonymously" : "A private, supportive space"}</small></div>
-        <button className="icon-button" onClick={() => onNotice("Group member management is available to the group creator and administrators.")} aria-label="More conversation options"><MoreHorizontal size={19} /></button>
       </header>
       {conversation.kind === "anonymous" && <div className="anonymous-banner"><ShieldCheck size={15} /> Your identity is hidden from other members in this circle. Be kind and keep each other’s stories private.</div>}
       <div className="chat-messages">
@@ -532,29 +750,76 @@ function ChatWindow({ profile, conversation, onBack, onNotice }: { profile: Prof
         {loading && <div className="subtle-empty">Loading messages…</div>}
         {!loading && messages.length === 0 && <div className="chat-empty-state"><div className="empty-icon"><Heart size={20} /></div><b>This space is yours, too.</b><p>When you feel ready, you can start with one small thought.</p></div>}
         {messages.map((message, index) => {
-          const mine = message.sender_id === profile.id || (conversation.kind === "anonymous" && Boolean(myAlias) && message.sender_alias === myAlias);
+          const mine = myMessageIds.has(message.id);
           const previous = messages[index - 1];
           const alias = conversation.kind === "anonymous"
             ? message.sender_alias ?? "A quiet friend"
             : members[message.sender_id ?? ""] ?? message.profiles?.display_name ?? "Community member";
+          const status = delivery[message.id];
+          const quotedMessage = message.reply_to_id ? messages.find((item) => item.id === message.reply_to_id) : null;
+          const canEdit = mine && Date.now() - new Date(message.created_at).getTime() <= 15 * 60 * 1000;
           return (
             <div key={message.id} className={`message-line ${mine ? "mine" : ""}`}>
               {!mine && <div className="message-avatar">{initials(alias)}</div>}
               <div className="message-body-wrap">
                 {!mine && <span className="message-sender">{conversation.kind === "anonymous" ? alias : alias}</span>}
-                <div className={`message-bubble ${mine ? "mine-bubble" : ""}`}>{message.body}</div>
-                {(!previous || new Date(message.created_at).getTime() - new Date(previous.created_at).getTime() > 90000) && <span className="message-time">{formatTime(message.created_at)}</span>}
+                {menuMessageId === message.id && (
+                  <div className="message-action-panel">
+                    <button onClick={() => setEmojiPickerId(emojiPickerId === message.id ? "" : message.id)}><Smile size={13} /> React</button>
+                    <button onClick={() => { setReplyTo(message); setMenuMessageId(""); }}><CornerUpLeft size={13} /> Reply</button>
+                    <button onClick={() => { setForwardId(forwardId === message.id ? "" : message.id); setMenuMessageId(""); }}><Forward size={13} /> Forward</button>
+                    {canEdit && <button onClick={() => { setEditingId(message.id); setEditDraft(message.body); setMenuMessageId(""); }}><Pencil size={13} /> Edit</button>}
+                    {mine && <button className="delete-action" onClick={() => void deleteMessage(message.id)} disabled={busyMessageId === message.id}><Trash2 size={13} /> Delete</button>}
+                  </div>
+                )}
+                {emojiPickerId === message.id && (
+                  <div className="message-emoji-picker" aria-label="Choose a reaction">
+                    {messageEmojis.map((emoji) => <button key={emoji} onClick={() => void reactTo(message.id, emoji)} disabled={busyMessageId === message.id} aria-label={`React with ${emoji}`}>{emoji}</button>)}
+                  </div>
+                )}
+                {forwardId === message.id && (
+                  <div className="message-forward-picker">
+                    <select aria-label="Choose where to forward this message" defaultValue="" onChange={(event) => void forwardMessage(message.id, event.target.value)}>
+                      <option value="" disabled>Choose a conversation…</option>
+                      {destinations.map((destination) => <option key={destination.id} value={destination.id}>{destination.title || (destination.kind === "anonymous" ? "The anonymous circle" : "Support group")}</option>)}
+                    </select>
+                    <button onClick={() => setForwardId("")}>Cancel</button>
+                  </div>
+                )}
+                {editingId === message.id ? (
+                  <form className="message-edit-form" onSubmit={(event) => void saveEdit(event)}>
+                    <textarea aria-label="Edit message" value={editDraft} onChange={(event) => setEditDraft(event.target.value)} maxLength={4000} autoFocus />
+                    <div><button type="button" onClick={() => setEditingId("")}>Cancel</button><button type="submit" disabled={!editDraft.trim() || busyMessageId === message.id}>Save edit</button></div>
+                  </form>
+                ) : (
+                  <>
+                    {message.is_forwarded && <span className="forwarded-label"><Forward size={11} /> Forwarded</span>}
+                    {quotedMessage && <div className="message-reply-preview"><CornerUpLeft size={11} /><span>{quotedMessage.body}</span></div>}
+                    <div className={`message-bubble ${mine ? "mine-bubble" : ""}`}>{message.body}</div>
+                    {message.edited_at && <span className="edited-label">Edited</span>}
+                  </>
+                )}
+                {(reactions[message.id]?.length ?? 0) > 0 && <div className="message-reactions">{reactions[message.id]?.map((reaction) => <button key={reaction.emoji} className={reaction.reacted_by_me ? "my-reaction" : ""} onClick={() => void reactTo(message.id, reaction.emoji)} title={`${reaction.reaction_count} reaction${reaction.reaction_count === 1 ? "" : "s"}`}>{reaction.emoji}<span>{reaction.reaction_count}</span></button>)}</div>}
+                <div className="message-meta">
+                  {(!previous || new Date(message.created_at).getTime() - new Date(previous.created_at).getTime() > 90000) && <span className="message-time">{formatTime(message.created_at)}</span>}
+                  {message.edited_at && <span className="edited-meta">edited</span>}
+                  {mine && <span className={`message-ticks ${status && status.recipient_count > 0 && status.read_count >= status.recipient_count ? "read-ticks" : ""}`} title={status?.recipient_count ? `${status.read_count} of ${status.recipient_count} recipients read` : "Sent"}><CheckCheck size={13} /></span>}
+                  <button className="message-more" onClick={() => setMenuMessageId(menuMessageId === message.id ? "" : message.id)} aria-label="Message actions" title="Message actions"><MoreHorizontal size={15} /></button>
+                </div>
               </div>
             </div>
           );
         })}
         {errorText && <p className="inline-error" role="alert">{errorText}</p>}
       </div>
+      {replyTo && <div className="replying-to"><CornerUpLeft size={14} /><span><b>Replying to {myMessageIds.has(replyTo.id) ? "your message" : "a message"}</b><small>{replyTo.body}</small></span><button className="icon-button" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={15} /></button></div>}
       <form className="message-composer" onSubmit={(event) => void send(event)}>
+        <button type="button" className={`composer-emoji ${emojiPickerId === "composer" ? "selected" : ""}`} onClick={() => setEmojiPickerId(emojiPickerId === "composer" ? "" : "composer")} aria-label="Choose an emoji"><Smile size={19} /></button>
         <input aria-label="Write a message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write what feels right…" maxLength={4000} />
         <span className="composer-hint">Only share what feels safe to share.</span>
         <button className="send-button" type="submit" disabled={!draft.trim() || busy} aria-label="Send message"><Send size={17} /></button>
       </form>
+      {emojiPickerId === "composer" && <div className="composer-emoji-picker" aria-label="Choose an emoji">{messageEmojis.map((emoji) => <button key={emoji} onClick={() => addEmoji(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>}
     </section>
   );
 }
@@ -580,7 +845,7 @@ function NewGroup({ people, onClose, onCreated, onNotice }: { people: Profile[];
 function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds: Set<string>; onOpen: (person: Profile) => void }) {
   const [query, setQuery] = useState("");
   const filtered = people.filter((person) => `${person.display_name} ${person.role} ${person.school ?? ""}`.toLowerCase().includes(query.toLowerCase()));
-  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A COMMUNITY THAT LISTENS</span><h1>People<span className="heading-period">.</span></h1><p>Connect at your pace. A kind hello can be enough.</p></div><div className="page-heading-art"><Users size={24} /></div></div><div className="list-search community-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search community" /></div><div className="community-grid">{filtered.map((person) => <article className="community-card" key={person.id}><div className="community-card-top"><div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div><span className="community-card-tag">{person.role === "psychologist" ? <><ShieldCheck size={12} /> Psychologist</> : <><span className={`online-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /> {onlineIds.has(person.id) ? "Online" : "Community"}</>}</span></div><h3>{person.display_name}</h3><span className="person-school">{person.school || "Isomo community"}</span><button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> Say hello</button></article>)}{filtered.length === 0 && <div className="subtle-empty">No one matched that search yet.</div>}</div><div className="wellbeing-callout"><Heart size={16} /><span>Kindness and listening go a long way. You are in charge of what you share.</span></div></section>;
+  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A COMMUNITY THAT LISTENS</span><h1>People<span className="heading-period">.</span></h1><p>Connect at your pace. A kind hello can be enough.</p></div><div className="page-heading-art"><Users size={24} /></div></div><div className="list-search community-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search community" /></div><div className="community-grid">{filtered.map((person) => <article className="community-card" key={person.id}><div className="community-card-top"><div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div><span className="community-card-tag">{person.role === "psychologist" ? <><ShieldCheck size={12} /> Psychologist</> : <><span className={`online-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /> {onlineIds.has(person.id) ? "Online" : "Community"}</>}</span></div><h3>{person.display_name}</h3><span className="person-school">{person.school || "GWIZA community"}</span><button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> Say hello</button></article>)}{filtered.length === 0 && <div className="subtle-empty">No one matched that search yet.</div>}</div><div className="wellbeing-callout"><Heart size={16} /><span>Kindness and listening go a long way. You are in charge of what you share.</span></div></section>;
 }
 
 const moodOptions = [
@@ -842,7 +1107,7 @@ function AdminPortal() {
       </div>
       <section className="admin-card member-admin">
         <div className="admin-card-heading"><div><span className="eyebrow">COMMUNITY CARE</span><h2>Members</h2></div><span className="members-count">{profiles.length} accounts</span></div>
-        <div className="member-table">{profiles.slice(0, 12).map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || "Isomo community"}</small></div><select aria-label={`Role for ${person.display_name}`} value={person.role} disabled={person.role === "admin"} onChange={(event) => void changeRole(person, event.target.value as AppRole)}>{roleOptions.filter((option) => option.value !== "psychologist" || person.role === "psychologist").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}{person.role === "admin" && <option value="admin">Administrator</option>}</select></div>)}{profiles.length > 12 && <p className="member-more">Showing 12 of {profiles.length} members.</p>}</div>
+        <div className="member-table">{profiles.slice(0, 12).map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || "GWIZA community"}</small></div><select aria-label={`Role for ${person.display_name}`} value={person.role} disabled={person.role === "admin"} onChange={(event) => void changeRole(person, event.target.value as AppRole)}>{roleOptions.filter((option) => option.value !== "psychologist" || person.role === "psychologist").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}{person.role === "admin" && <option value="admin">Administrator</option>}</select></div>)}{profiles.length > 12 && <p className="member-more">Showing 12 of {profiles.length} members.</p>}</div>
       </section>
       <AdminGroupManager profiles={profiles} onNotice={setMessage} />
       <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Anonymous school-level results suppress groups smaller than five participants.</p>

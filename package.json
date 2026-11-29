@@ -2,7 +2,7 @@
   "name": "gwiza",
   "version": "1.0.0",
   "private": true,
-  "description": "GWIZA peer support for the Isomo Academy community",
+  "description": "GWIZA APP peer support community",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

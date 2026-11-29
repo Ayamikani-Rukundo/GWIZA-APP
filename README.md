@@ -1,12 +1,12 @@
-# GWIZA
+# GWIZA APP
 
-GWIZA is a peer-support space for the Isomo Academy community. The web client is a responsive TypeScript app and installable PWA; the Android client is a separate React Native/Expo app. Both use the same Supabase project and role-protected database.
+GWIZA APP is a peer-support space for its community. The web client is a responsive TypeScript app and installable PWA; the Android client is a separate React Native/Expo app. Both use the same Supabase project and role-protected database.
 
 ## Run the web app
 
 1. Add your Supabase project URL and **anon/public** key to the root `.env.local` file. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side; never add a `VITE_` prefix to it.
-2. Run the migrations in `supabase/migrations/` in filename order in the Supabase SQL editor. If you have already run `202611300001_gwiza_initial.sql`, run the new `202611300002_chat_rls_hardening.sql` migration next.
-3. Set `SUPABASE_SERVICE_ROLE_KEY` and `ADMIN_PASSWORD` in `.env.local`, then run `npm run bootstrap:admin`. This creates or safely provisions the Isomo administrator account using Supabase Auth. Change the initial password after the first sign-in.
+2. Run the migrations in `supabase/migrations/` in filename order in the Supabase SQL editor. If migrations 001 and 002 are already applied, run `202611300003_message_interactions.sql` next. It enables the messaging actions and privacy-preserving read receipts, grants the database permissions required by signed-in clients, and adds a service-role-only admin promotion function.
+3. Set `SUPABASE_SERVICE_ROLE_KEY` and `ADMIN_PASSWORD` in `.env.local`, then run `npm run bootstrap:admin`. This creates or provisions the administrator account using Supabase Auth. The script resets that account's password to `ADMIN_PASSWORD`; change it after the first sign-in.
 4. Run `npm run dev` and open the local address Vite prints.
 
 The provided `.env.local` is ignored by Git. `.env.example` lists the required variables without credentials.
@@ -15,7 +15,7 @@ There are currently no Supabase Edge Functions to deploy. Psychologist invitatio
 
 ## Accounts and privacy
 
-Community sign-up roles are self-selected. Psychologist access requires a one-use invitation issued by the administrator and can optionally be locked to a specific email. Administrator privileges can only be provisioned by the trusted bootstrap script. The SQL migration enables row-level security for accounts, messages, journals, mood check-ins, groups, and invitations.
+Community sign-up roles are self-selected. Psychologist access requires a one-use invitation issued by the administrator and can optionally be locked to a specific email. Administrator privileges can only be provisioned by the trusted bootstrap script. The SQL migrations enable row-level security for accounts, messages, journals, mood check-ins, groups, and invitations.
 
 Anonymous-circle messages are stored without a sender ID. The journal and personal check-in notes are private to the account owner. Admin school reports include aggregated data only; schools with fewer than five participating members and mood buckets with fewer than five responses are suppressed. A school's total and average are also withheld whenever any mood bucket is suppressed, to prevent deriving a small category by subtraction. Reports never return individual check-ins or notes. GWIZA is a peer-support tool, not diagnosis, therapy, or emergency care.
 

@@ -13,7 +13,18 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 type Role = "student" | "teacher" | "parent" | "other" | "psychologist";
 type Profile = { id: string; display_name: string; role: Role | "admin"; school: string | null; avatar_url: string | null };
 type Chat = { id: string; title: string | null; kind: "direct" | "group" | "anonymous"; created_at: string };
-type Message = { id: string; sender_id: string | null; sender_alias: string | null; body: string; created_at: string };
+type Message = {
+  id: string;
+  sender_id: string | null;
+  sender_alias: string | null;
+  body: string;
+  created_at: string;
+  edited_at?: string | null;
+  is_forwarded?: boolean;
+  reply_to_id?: string | null;
+};
+type Reaction = { message_id: string; emoji: string; reaction_count: number; reacted_by_me: boolean };
+type Delivery = { message_id: string; recipient_count: number; read_count: number };
 type Screen = "messages" | "checkin" | "journal" | "profile";
 type Mood = { score: number; face: string; label: string };
 
@@ -99,7 +110,7 @@ export default function App() {
           <>
             <View style={styles.topBar}>
               <View style={styles.brandIcon}><Image source={require("./assets/gwiza-logo.png")} style={styles.brandIconImage} resizeMode="contain" /></View>
-              <View style={styles.topTitle}><Text style={styles.brand}>GWIZA</Text><Text style={styles.topSubtitle}>A space to share</Text></View>
+              <View style={styles.topTitle}><Text style={styles.brand}>GWIZA APP</Text><Text style={styles.topSubtitle}>A space to share</Text></View>
               <Pressable style={styles.themeButton} onPress={toggleTheme}><Text style={styles.themeGlyph}>{dark ? "☀" : "☾"}</Text></Pressable>
             </View>
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
@@ -174,7 +185,7 @@ function AuthScreen({ colors, styles, error, onError, onSignedIn }: {
     <KeyboardAvoidingView style={styles.authWrap} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
         <View style={styles.authLogo}><Image source={require("./assets/gwiza-logo.png")} style={styles.authLogoImage} resizeMode="contain" /></View>
-        <Text style={styles.authEyebrow}>ISOMO ACADEMY · PEER SUPPORT</Text>
+        <Text style={styles.authEyebrow}>GWIZA APP · PEER SUPPORT</Text>
         <Text style={styles.authTitle}>You don't have to{"\n"}<Text style={styles.greenText}>carry it alone.</Text></Text>
         <Text style={styles.authIntro}>A private, thoughtful place to check in, write things out, and connect.</Text>
         <View style={styles.authCard}>
@@ -214,13 +225,23 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
   const [people, setPeople] = useState<{ id: string; display_name: string; role: string }[]>([]);
   const [active, setActive] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [myAlias, setMyAlias] = useState("");
+  const [myMessageIds, setMyMessageIds] = useState<Set<string>>(() => new Set());
+  const [reactions, setReactions] = useState<Record<string, Reaction[]>>({});
+  const [delivery, setDelivery] = useState<Record<string, Delivery>>({});
   const [draft, setDraft] = useState("");
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [actionMessageId, setActionMessageId] = useState("");
+  const [reactionPickerId, setReactionPickerId] = useState("");
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [forwardId, setForwardId] = useState("");
+  const [editId, setEditId] = useState("");
+  const [editDraft, setEditDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupPeople, setGroupPeople] = useState<string[]>([]);
+  const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   async function load() {
     setRefreshing(true);
     const { data: memberData, error: memberError } = await client.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
@@ -240,24 +261,64 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
     setRefreshing(false);
   }
   useEffect(() => { void load(); }, [profile.id]);
+
+  async function refreshInteractions(conversationId: string) {
+    const [reactionResult, deliveryResult, ownedResult] = await Promise.all([
+      client.rpc("get_gwiza_reaction_summary", { target_conversation_id: conversationId }),
+      client.rpc("get_gwiza_delivery_summary", { target_conversation_id: conversationId }),
+      client.rpc("get_gwiza_my_message_ids", { target_conversation_id: conversationId }),
+    ]);
+    if (reactionResult.error) onError(reactionResult.error.message);
+    else {
+      const byMessage: Record<string, Reaction[]> = {};
+      for (const reaction of (reactionResult.data ?? []) as Reaction[]) (byMessage[reaction.message_id] ??= []).push(reaction);
+      setReactions(byMessage);
+    }
+    if (deliveryResult.error) onError(deliveryResult.error.message);
+    else setDelivery(Object.fromEntries(((deliveryResult.data ?? []) as Delivery[]).map((item) => [item.message_id, item])));
+    if (ownedResult.error) onError(ownedResult.error.message);
+    else setMyMessageIds(new Set(((ownedResult.data ?? []) as { message_id: string }[]).map((item) => item.message_id)));
+  }
+
+  async function markConversationRead(conversationId: string) {
+    const { error } = await client.rpc("mark_gwiza_conversation_read", { target_conversation_id: conversationId });
+    if (error) onError(error.message);
+    else await refreshInteractions(conversationId);
+  }
+
   useEffect(() => {
     if (!active) return;
     let alive = true;
-    const fields = active.kind === "anonymous" ? "id,sender_id,sender_alias,body,created_at" : "id,sender_id,sender_alias,body,created_at";
+    const fields = "id,sender_id,sender_alias,body,created_at,edited_at,is_forwarded,reply_to_id";
     void client.from("messages").select(fields).eq("conversation_id", active.id).order("created_at", { ascending: true }).limit(200)
-      .then(({ data, error }) => { if (!alive) return; if (error) onError(error.message); else setMessages((data ?? []) as Message[]); });
-    if (active.kind === "anonymous") {
-      void client.from("conversation_members").select("display_name").eq("conversation_id", active.id).eq("user_id", profile.id).single()
-        .then(({ data }) => { if (alive && data) setMyAlias(data.display_name ?? ""); });
-    }
+      .then(async ({ data, error }) => {
+        if (!alive) return;
+        if (error) onError(error.message);
+        else {
+          setMessages((data ?? []) as Message[]);
+          await markConversationRead(active.id);
+        }
+      });
     const channel = client.channel(`mobile-chat-${active.id}`).on("postgres_changes", {
       event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${active.id}`,
     }, (payload) => {
       const message = payload.new as Message;
       setMessages((items) => items.some((item) => item.id === message.id) ? items : [...items, message]);
+      void markConversationRead(active.id);
+    }).on("postgres_changes", {
+      event: "UPDATE", schema: "public", table: "messages", filter: `conversation_id=eq.${active.id}`,
+    }, (payload) => {
+      const updated = payload.new as Message;
+      setMessages((items) => items.map((item) => item.id === updated.id ? { ...item, body: updated.body, edited_at: updated.edited_at } : item));
+    }).on("postgres_changes", {
+      event: "DELETE", schema: "public", table: "messages", filter: `conversation_id=eq.${active.id}`,
+    }, (payload) => {
+      const removedId = (payload.old as { id?: string }).id;
+      if (removedId) setMessages((items) => items.filter((item) => item.id !== removedId));
     }).subscribe();
-    return () => { alive = false; void client.removeChannel(channel); };
-  }, [active?.id]);
+    const interactionTimer = setInterval(() => { void refreshInteractions(active.id); }, 8000);
+    return () => { alive = false; clearInterval(interactionTimer); void client.removeChannel(channel); };
+  }, [active?.id, active?.kind, profile.id]);
 
   async function openPerson(person: { id: string; display_name: string; role: string }) {
     const { data, error } = await client.rpc("open_direct_conversation", { other_user: person.id });
@@ -285,25 +346,96 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
     if (!active || !draft.trim() || busy) return;
     setBusy(true);
     const { data, error } = await client.from("messages").insert({
-      conversation_id: active.id, sender_id: profile.id, body: draft.trim(),
-    }).select("id,sender_id,sender_alias,body,created_at").single();
+      conversation_id: active.id, sender_id: profile.id, body: draft.trim(), reply_to_id: replyTo?.id ?? null,
+    }).select("id,sender_id,sender_alias,body,created_at,edited_at,is_forwarded,reply_to_id").single();
     if (error) onError(error.message);
-    else { setDraft(""); setMessages((items) => items.some((item) => item.id === data.id) ? items : [...items, data as Message]); }
+    else {
+      setDraft("");
+      setReplyTo(null);
+      setMessages((items) => items.some((item) => item.id === data.id) ? items : [...items, data as Message]);
+      void refreshInteractions(active.id);
+    }
     setBusy(false);
+  }
+
+  async function reactTo(messageId: string, emoji: string) {
+    const { error } = await client.rpc("toggle_gwiza_message_reaction", { target_message_id: messageId, selected_emoji: emoji });
+    if (error) onError(error.message);
+    else if (active) await refreshInteractions(active.id);
+    setReactionPickerId("");
+  }
+  async function saveEdit() {
+    const body = editDraft.trim();
+    if (!editId || !body) return;
+    const { data, error } = await client.rpc("edit_gwiza_message", { target_message_id: editId, replacement_body: body });
+    if (error) onError(error.message);
+    else {
+      setMessages((items) => items.map((item) => item.id === editId ? { ...item, body, edited_at: data as string } : item));
+      setEditId("");
+      setEditDraft("");
+    }
+  }
+  async function deleteMessage(messageId: string) {
+    const { error } = await client.rpc("delete_gwiza_message", { target_message_id: messageId });
+    if (error) onError(error.message);
+    else setMessages((items) => items.filter((item) => item.id !== messageId));
+    setActionMessageId("");
+  }
+  async function forwardMessage(destinationId: string) {
+    if (!active || !forwardId || !destinationId) return;
+    const { error } = await client.rpc("forward_gwiza_message", {
+      source_message_id: forwardId,
+      destination_conversation_id: destinationId,
+    });
+    if (error) onError(error.message);
+    setForwardId("");
   }
 
   if (active) return (
     <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous · share at your pace" : "A private, supportive space"}</Text></View></View>
       {active.kind === "anonymous" && <Text style={styles.anonBanner}>🔒 Your name is hidden from other circle members.</Text>}
-      <ScrollView style={styles.chatScroll} contentContainerStyle={styles.chatContent}>
+      <ScrollView style={styles.chatScroll} contentContainerStyle={styles.chatContent} keyboardShouldPersistTaps="handled">
         {messages.length === 0 && <Text style={styles.emptyHint}>Start with one small thought, or just listen.</Text>}
         {messages.map((message) => {
-          const mine = message.sender_id === profile.id || (active.kind === "anonymous" && message.sender_alias === myAlias);
-          return <View key={message.id} style={[styles.messageBubble, mine ? styles.myBubble : styles.theirBubble]}><Text style={[styles.messageText, mine && styles.myMessageText]}>{active.kind === "anonymous" && message.sender_alias ? `${message.sender_alias}\n` : ""}{message.body}</Text></View>;
+          const mine = myMessageIds.has(message.id);
+          const quotedMessage = message.reply_to_id ? messages.find((item) => item.id === message.reply_to_id) : null;
+          const status = delivery[message.id];
+          const mayEdit = mine && Date.now() - new Date(message.created_at).getTime() <= 15 * 60 * 1000;
+          return (
+            <View key={message.id} style={[styles.messageRow, mine ? styles.messageRowMine : styles.messageRowOther]}>
+              <View style={[styles.messageBubble, mine ? styles.myBubble : styles.theirBubble]}>
+                <Pressable onLongPress={() => { setActionMessageId(message.id); setReactionPickerId(""); }} delayLongPress={300}>
+                  {active.kind === "anonymous" && !mine && message.sender_alias ? <Text style={styles.messageAlias}>{message.sender_alias}</Text> : null}
+                  {message.is_forwarded ? <Text style={styles.forwardedText}>↗ Forwarded</Text> : null}
+                  {quotedMessage ? <Text style={styles.replyQuote} numberOfLines={2}>↩ {quotedMessage.body}</Text> : null}
+                  <Text style={[styles.messageText, mine && styles.myMessageText]}>{message.body}</Text>
+                </Pressable>
+                {message.edited_at ? <Text style={styles.messageEdited}>Edited</Text> : null}
+                {(reactions[message.id]?.length ?? 0) > 0 && <View style={styles.reactionRow}>{reactions[message.id]?.map((reaction) => <Pressable key={reaction.emoji} style={[styles.reactionChip, reaction.reacted_by_me && styles.reactionChipActive]} onPress={() => void reactTo(message.id, reaction.emoji)}><Text style={styles.reactionEmoji}>{reaction.emoji}</Text><Text style={styles.reactionCount}>{reaction.reaction_count}</Text></Pressable>)}</View>}
+                <View style={styles.messageMeta}><Text style={[styles.messageTime, mine && styles.myMessageText]}>{new Date(message.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</Text>{message.edited_at ? <Text style={styles.messageEdited}>edited</Text> : null}{mine ? <Text style={[styles.readTicks, status && status.recipient_count > 0 && status.read_count >= status.recipient_count && styles.readTicksActive]}>✓✓</Text> : null}<Pressable onPress={() => setActionMessageId(actionMessageId === message.id ? "" : message.id)} hitSlop={8}><Text style={styles.messageMore}>···</Text></Pressable></View>
+              </View>
+              {actionMessageId === message.id && <View style={styles.messageActions}>
+                <Pressable style={styles.messageAction} onPress={() => setReactionPickerId(reactionPickerId === message.id ? "" : message.id)}><Text style={styles.messageActionText}>☺ React</Text></Pressable>
+                <Pressable style={styles.messageAction} onPress={() => { setReplyTo(message); setActionMessageId(""); }}><Text style={styles.messageActionText}>↩ Reply</Text></Pressable>
+                <Pressable style={styles.messageAction} onPress={() => { setForwardId(message.id); setActionMessageId(""); }}><Text style={styles.messageActionText}>↗ Forward</Text></Pressable>
+                {mayEdit && <Pressable style={styles.messageAction} onPress={() => { setEditId(message.id); setEditDraft(message.body); setActionMessageId(""); }}><Text style={styles.messageActionText}>✎ Edit</Text></Pressable>}
+                {mine && <Pressable style={styles.messageAction} onPress={() => Alert.alert("Delete message?", "This removes it for everyone in this conversation.", [{ text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: () => void deleteMessage(message.id) }])}><Text style={styles.messageActionDanger}>Delete</Text></Pressable>}
+              </View>}
+              {reactionPickerId === message.id && <ScrollView horizontal style={styles.reactionPicker} contentContainerStyle={styles.reactionPickerContent} showsHorizontalScrollIndicator={false}>{messageEmojis.map((emoji) => <Pressable key={emoji} style={styles.emojiButton} onPress={() => void reactTo(message.id, emoji)}><Text style={styles.emojiText}>{emoji}</Text></Pressable>)}</ScrollView>}
+            </View>
+          );
         })}
       </ScrollView>
-      <View style={styles.composer}><TextInput style={styles.composerInput} value={draft} onChangeText={setDraft} placeholder="Write what feels right…" placeholderTextColor={colors.muted} maxLength={4000} multiline /><Pressable style={styles.sendButton} onPress={() => void send()} disabled={!draft.trim() || busy}><Text style={styles.sendText}>↑</Text></Pressable></View>
+      {replyTo && <View style={styles.replyingBanner}><Text style={styles.replyingText} numberOfLines={1}>Replying to: {replyTo.body}</Text><Pressable onPress={() => setReplyTo(null)}><Text style={styles.cancelReply}>×</Text></Pressable></View>}
+      {showEmojiPicker && <ScrollView horizontal style={styles.composerEmojiPicker} contentContainerStyle={styles.reactionPickerContent} showsHorizontalScrollIndicator={false}>{messageEmojis.map((emoji) => <Pressable key={emoji} style={styles.emojiButton} onPress={() => setDraft((text) => `${text}${emoji}`)}><Text style={styles.emojiText}>{emoji}</Text></Pressable>)}</ScrollView>}
+      <View style={styles.composer}><Pressable style={styles.composerEmojiButton} onPress={() => setShowEmojiPicker(!showEmojiPicker)}><Text style={styles.composerEmojiText}>☺</Text></Pressable><TextInput style={styles.composerInput} value={draft} onChangeText={setDraft} placeholder="Write what feels right…" placeholderTextColor={colors.muted} maxLength={4000} multiline /><Pressable style={styles.sendButton} onPress={() => void send()} disabled={!draft.trim() || busy}><Text style={styles.sendText}>↑</Text></Pressable></View>
+      <Modal visible={Boolean(editId)} transparent animationType="fade" onRequestClose={() => setEditId("")}>
+        <View style={styles.modalBackdrop}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Edit message</Text><TextInput style={[styles.input, styles.editMessageInput]} value={editDraft} onChangeText={setEditDraft} multiline maxLength={4000} autoFocus /><View style={styles.modalActions}><Pressable style={styles.softButton} onPress={() => setEditId("")}><Text style={styles.softButtonText}>Cancel</Text></Pressable><Pressable style={styles.primary} onPress={() => void saveEdit()} disabled={!editDraft.trim()}><Text style={styles.primaryText}>Save edit</Text></Pressable></View></View></View>
+      </Modal>
+      <Modal visible={Boolean(forwardId)} transparent animationType="fade" onRequestClose={() => setForwardId("")}>
+        <View style={styles.modalBackdrop}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Forward message</Text><Text style={styles.smallMuted}>Choose a conversation to share this message with.</Text><ScrollView style={styles.memberList}>{chats.filter((chat) => chat.id !== active.id).map((chat) => <Pressable key={chat.id} style={styles.memberOption} onPress={() => void forwardMessage(chat.id)}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support group")}</Text><Text style={styles.rowArrow}>›</Text></Pressable>)}</ScrollView><Pressable style={styles.softButton} onPress={() => setForwardId("")}><Text style={styles.softButtonText}>Cancel</Text></Pressable></View></View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 
@@ -316,7 +448,7 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
       {chats.map((chat) => <Pressable style={styles.chatRow} key={chat.id} onPress={() => { setMessages([]); setActive(chat); }}><View style={[styles.chatAvatar, chat.kind === "anonymous" && styles.anonAvatar]}><Text style={styles.chatAvatarText}>{chat.kind === "anonymous" ? "◌" : (chat.title ?? "G").slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
       <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY</Text>
-      {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "Isomo community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "GWIZA community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
     </ScrollView>
     <Modal visible={showGroup} transparent animationType="fade" onRequestClose={() => setShowGroup(false)}>
@@ -470,7 +602,7 @@ function MobileProfile({ backend: client, profile, session, styles, colors, onSi
     <Text style={styles.eyebrow}>YOUR ACCOUNT, YOUR CHOICES</Text><Text style={styles.pageTitle}>Profile & settings</Text>
     <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]}>{name}</Text><Text style={styles.smallMuted}>{roleOptions.find((option) => option.value === profile.role)?.label ?? profile.role}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Account security</Text><Text style={styles.smallMuted}>Confirm your current password before changing it.</Text><View style={styles.passwordLabel}><Text style={styles.label}>Current password</Text><Pressable onPress={() => setShowCurrentPassword(!showCurrentPassword)}><Text style={styles.showPassword}>{showCurrentPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={currentPassword} onChangeText={setCurrentPassword} placeholder="Current password" placeholderTextColor={colors.muted} secureTextEntry={!showCurrentPassword} autoComplete="current-password" /><View style={styles.passwordLabel}><Text style={styles.label}>New password</Text><Pressable onPress={() => setShowNewPassword(!showNewPassword)}><Text style={styles.showPassword}>{showNewPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="New password (8+ characters)" placeholderTextColor={colors.muted} secureTextEntry={!showNewPassword} autoComplete="new-password" /><Pressable style={styles.softButton} onPress={() => void savePassword()} disabled={busy}><Text style={styles.softButtonText}>Update password</Text></Pressable></View>
-    <View style={styles.card}><Text style={styles.sectionTitle}>Need professional support?</Text><Text style={styles.bodyText}>Reach a verified Isomo psychologist through the GWIZA community, or ask a trusted adult to help you find support.</Text></View>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Need professional support?</Text><Text style={styles.bodyText}>Reach a verified psychologist through the GWIZA community, or ask a trusted adult to help you find support.</Text></View>
     {profile.role !== "psychologist" && profile.role !== "admin" && <View style={styles.card}><Text style={styles.sectionTitle}>Psychologist invitation</Text><Text style={styles.smallMuted}>Registered professionals can verify their access with a one-use administrator code.</Text><TextInput style={styles.input} value={invitation} onChangeText={setInvitation} placeholder="Invitation code" placeholderTextColor={colors.muted} autoCapitalize="characters" /><Pressable style={styles.softButton} onPress={() => void redeemInvite()}><Text style={styles.softButtonText}>Verify invitation</Text></Pressable></View>}
     <Pressable style={styles.signOutButton} onPress={onSignOut}><Text style={styles.signOutText}>Sign out</Text></Pressable>
   </ScrollView>;
@@ -508,9 +640,18 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
   mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
   backButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center" }, backText: { color: c.greenDark, fontSize: 30, lineHeight: 32 }, chatTopText: { gap: 3 }, anonBanner: { paddingHorizontal: 12, paddingVertical: 9, color: c.greenDark, backgroundColor: c.greenSoft, fontSize: 9 },
-  chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 }, messageBubble: { maxWidth: "82%", paddingHorizontal: 11, paddingVertical: 9, borderRadius: 13 }, myBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4, backgroundColor: c.green }, theirBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4, backgroundColor: c.surfaceAlt },
-  messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, composer: { flexDirection: "row", alignItems: "flex-end", gap: 7, padding: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
-  composerInput: { flex: 1, maxHeight: 100, minHeight: 39, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 20, backgroundColor: c.surfaceAlt, color: c.ink, fontSize: 11 }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.green }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
+  chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 },
+  messageRow: { maxWidth: "91%", marginBottom: 5 }, messageRowMine: { alignSelf: "flex-end", alignItems: "flex-end" }, messageRowOther: { alignSelf: "flex-start", alignItems: "flex-start" },
+  messageBubble: { maxWidth: "100%", paddingHorizontal: 11, paddingVertical: 9, borderRadius: 13 }, myBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4, backgroundColor: c.green }, theirBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4, backgroundColor: c.surfaceAlt },
+  messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, messageAlias: { marginBottom: 4, color: c.greenDark, fontSize: 8, fontWeight: "700" }, forwardedText: { marginBottom: 4, color: c.muted, fontSize: 8, fontStyle: "italic" }, replyQuote: { marginBottom: 5, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: c.green, color: c.muted, fontSize: 9 },
+  messageEdited: { marginTop: 3, color: c.muted2, fontSize: 7, fontStyle: "italic" }, messageMeta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 4 }, messageTime: { color: c.muted2, fontSize: 7 }, readTicks: { color: c.muted2, fontSize: 9, fontWeight: "700" }, readTicksActive: { color: "#168de0" }, messageMore: { color: c.muted2, fontSize: 15, lineHeight: 15 },
+  reactionRow: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 6 }, reactionChip: { flexDirection: "row", alignItems: "center", gap: 3, minHeight: 23, paddingHorizontal: 6, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, reactionChipActive: { borderColor: c.green, backgroundColor: c.greenSoft }, reactionEmoji: { fontSize: 12 }, reactionCount: { color: c.muted, fontSize: 8 },
+  messageActions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 5, padding: 5, borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.surface }, messageAction: { paddingHorizontal: 7, paddingVertical: 6, borderRadius: 5, backgroundColor: c.surfaceAlt }, messageActionText: { color: c.ink, fontSize: 8, fontWeight: "600" }, messageActionDanger: { color: c.danger, fontSize: 8, fontWeight: "700" },
+  reactionPicker: { maxHeight: 40, marginTop: 4 }, reactionPickerContent: { alignItems: "center", gap: 5, paddingHorizontal: 4 }, emojiButton: { width: 32, height: 32, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: c.surface }, emojiText: { fontSize: 19 },
+  replyingBanner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.greenSoft }, replyingText: { flex: 1, color: c.greenDark, fontSize: 9 }, cancelReply: { paddingHorizontal: 8, color: c.muted, fontSize: 18 },
+  composer: { flexDirection: "row", alignItems: "flex-end", gap: 7, padding: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
+  composerInput: { flex: 1, maxHeight: 100, minHeight: 39, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 20, backgroundColor: c.surfaceAlt, color: c.ink, fontSize: 11 }, composerEmojiButton: { width: 34, height: 37, alignItems: "center", justifyContent: "center" }, composerEmojiText: { color: c.greenDark, fontSize: 22 }, composerEmojiPicker: { maxHeight: 42, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surfaceAlt },
+  editMessageInput: { minHeight: 95, marginTop: 12, textAlignVertical: "top" }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.green }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
   card: { marginTop: 13, padding: 14, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, moods: { flexDirection: "row", gap: 5, marginTop: 14, marginBottom: 10 }, moodOption: { flex: 1, minHeight: 64, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 20 }, moodLabel: { color: c.muted, fontSize: 8 },
   noteCaption: { marginTop: 10 }, noteInput: { minHeight: 76, textAlignVertical: "top" }, successText: { marginTop: 8, color: c.greenDark, fontSize: 10, lineHeight: 16 }, historyRow: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, historyMood: { marginLeft: "auto", color: c.ink, fontSize: 9 },
   journalHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, linkText: { color: c.greenDark, fontSize: 9, fontWeight: "700" }, promptCard: { marginTop: 12, marginBottom: 12, padding: 11, borderRadius: 8, backgroundColor: c.greenSoft }, promptLabel: { color: c.greenDark, fontSize: 8, fontWeight: "700" }, promptText: { marginTop: 6, marginBottom: 6, color: c.ink, fontSize: 10, lineHeight: 16 },

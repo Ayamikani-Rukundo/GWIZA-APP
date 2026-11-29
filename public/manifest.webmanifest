@@ -1,7 +1,7 @@
 {
-  "name": "GWIZA — Isomo peer support",
-  "short_name": "GWIZA",
-  "description": "A private, welcoming peer-support space for the Isomo Academy community.",
+  "name": "GWIZA APP — Peer support",
+  "short_name": "GWIZA APP",
+  "description": "A private, welcoming peer-support space. Connect, reflect and find support at your pace.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f8faf8",
