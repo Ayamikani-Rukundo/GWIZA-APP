@@ -719,8 +719,8 @@ function AdminPortal() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [moods, setMoods] = useState<{
     school: string;
-    checkin_count: number;
-    average_score: number;
+    checkin_count: number | null;
+    average_score: number | null;
     score_1: number | null;
     score_2: number | null;
     score_3: number | null;
@@ -798,8 +798,8 @@ function AdminPortal() {
       <div className="admin-metrics">
         <article><span>COMMUNITY MEMBERS</span><b>{profiles.length}</b><small>Registered accounts</small></article>
         <article><span>PSYCHOLOGISTS</span><b>{profiles.filter((person) => person.role === "psychologist").length}</b><small>Verified practitioners</small></article>
-        <article><span>CHECK-INS</span><b>{checkinCount}</b><small>In the selected period</small></article>
-        <article><span>AVERAGE MOOD</span><b>{checkinCount ? `${average.toFixed(1)} / 5` : "—"}</b><small>Aggregated responses</small></article>
+        <article><span>REPORTED CHECK-INS</span><b>{checkinCount}</b><small>Privacy suppression applied</small></article>
+        <article><span>AVERAGE MOOD</span><b>{checkinCount ? `${average.toFixed(1)} / 5` : "—"}</b><small>Reported responses only</small></article>
       </div>
       <div className="admin-grid">
         <section className="admin-card report-card">
@@ -817,10 +817,10 @@ function AdminPortal() {
             </div>
             <div className="pie-summary"><div className="mood-pie" role="img" aria-label={`Mood distribution chart based on ${moodTotal} unmasked responses.`} style={{ background: pieGradient }}><span>{moodTotal}</span></div><small>Visible responses</small></div>
           </div>
-          <div className="report-disclaimer"><ShieldCheck size={14} /> Individual check-ins, notes, names, and schools with fewer than five participants are excluded. Small mood categories are hidden.</div>
+          <div className="report-disclaimer"><ShieldCheck size={14} /> Individual check-ins, notes, and schools with fewer than five participants are excluded. When any mood category has fewer than five responses, its school total and average are also hidden.</div>
           <div className="report-table">
             <div className="report-table-head"><span>SCHOOL</span><span>CHECK-INS</span><span>AVERAGE MOOD</span></div>
-            {(filterSchool === "all" ? filteredMoods : filteredMoods.filter((item) => item.school === filterSchool)).map((item) => <div className="report-table-row" key={item.school}><span>{item.school}</span><span>{item.checkin_count}</span><span>{Number(item.average_score).toFixed(1)} / 5</span></div>)}
+            {(filterSchool === "all" ? filteredMoods : filteredMoods.filter((item) => item.school === filterSchool)).map((item) => <div className="report-table-row" key={item.school}><span>{item.school}</span><span>{item.checkin_count ?? "Suppressed"}</span><span>{item.average_score == null ? "Suppressed" : `${Number(item.average_score).toFixed(1)} / 5`}</span></div>)}
             {!filteredMoods.length && <div className="subtle-empty">School results appear after at least five people from a school have checked in during this period.</div>}
           </div>
         </section>

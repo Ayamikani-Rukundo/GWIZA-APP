@@ -360,22 +360,34 @@ begin
         and m.created_at >= now() - make_interval(days => days_back)
       group by p.school
       having count(distinct m.user_id) >= 5
+    ),
+    school_summary as (
+      select
+        p.school,
+        count(*)::bigint as checkin_count,
+        round(avg(m.score)::numeric, 2) as average_score,
+        count(*) filter (where m.score = 1)::bigint as score_1,
+        count(*) filter (where m.score = 2)::bigint as score_2,
+        count(*) filter (where m.score = 3)::bigint as score_3,
+        count(*) filter (where m.score = 4)::bigint as score_4,
+        count(*) filter (where m.score = 5)::bigint as score_5
+      from public.mood_checkins m
+      join public.profiles p on p.id = m.user_id
+      join eligible_schools e on e.school = p.school
+      where p.role = 'student'
+        and m.created_at >= now() - make_interval(days => days_back)
+      group by p.school
     )
     select
-      p.school,
-      count(*)::bigint,
-      round(avg(m.score)::numeric, 2),
-      case when count(*) filter (where m.score = 1) >= 5 then count(*) filter (where m.score = 1)::bigint else null end,
-      case when count(*) filter (where m.score = 2) >= 5 then count(*) filter (where m.score = 2)::bigint else null end,
-      case when count(*) filter (where m.score = 3) >= 5 then count(*) filter (where m.score = 3)::bigint else null end,
-      case when count(*) filter (where m.score = 4) >= 5 then count(*) filter (where m.score = 4)::bigint else null end,
-      case when count(*) filter (where m.score = 5) >= 5 then count(*) filter (where m.score = 5)::bigint else null end
-    from public.mood_checkins m
-    join public.profiles p on p.id = m.user_id
-    join eligible_schools e on e.school = p.school
-    where p.role = 'student'
-      and m.created_at >= now() - make_interval(days => days_back)
-    group by p.school;
+      s.school,
+      case when least(s.score_1, s.score_2, s.score_3, s.score_4, s.score_5) < 5 then null else s.checkin_count end,
+      case when least(s.score_1, s.score_2, s.score_3, s.score_4, s.score_5) < 5 then null else s.average_score end,
+      case when s.score_1 >= 5 then s.score_1 else null end,
+      case when s.score_2 >= 5 then s.score_2 else null end,
+      case when s.score_3 >= 5 then s.score_3 else null end,
+      case when s.score_4 >= 5 then s.score_4 else null end,
+      case when s.score_5 >= 5 then s.score_5 else null end
+    from school_summary s;
 end;
 $$;
 
