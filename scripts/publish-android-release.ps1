@@ -10,7 +10,7 @@ function Assert-LastExitCode {
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $repoRoot
 
-$dirtyFiles = @(git status --porcelain)
+$dirtyFiles = @(git status --porcelain --untracked-files=all | Where-Object { $_ -notmatch '^\?\? app\.json$' })
 Assert-LastExitCode "Checking the Git worktree"
 if ($dirtyFiles.Count -gt 0) {
   throw "Commit or stash your existing changes before publishing an APK release."
