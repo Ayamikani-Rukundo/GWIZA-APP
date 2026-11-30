@@ -23,6 +23,8 @@ Anonymous-circle messages are stored without a sender ID. The journal and person
 
 Deploy the web app to an HTTPS host (for example Vercel). The PWA updates from the deployed site; desktop users can install it from their supported browser's install control. Set `VITE_ANDROID_APK_URL` in the web deployment environment to the direct APK asset URL (for example `https://github.com/Ayamikani-Rukundo/GWIZA-APP/releases/latest/download/gwiza-app.apk`) to enable the landing-page download. Update the variable and redeploy whenever its URL changes.
 
+For Vercel, import this repository and keep the project root set to the repository root. [vercel.json](./vercel.json) configures the Vite build, `dist` output, client-side refresh fallback, and cache behavior so deployments receive updated app files. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as Vercel environment variables; `VITE_ANDROID_APK_URL` is optional until the APK is published. Never add `SUPABASE_SERVICE_ROLE_KEY` to Vercel's client build. Vercel serves the app but does not provide persistent storage: profiles, messages, journals, check-ins, and uploaded files must be stored in Supabase.
+
 The native Android source is under `mobile/`. It uses its own mobile layouts and stores Supabase auth sessions with Android secure storage. For local development, it reads the Supabase values from the root `.env.local`. To create a distributable APK, configure an Expo/EAS project and add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS build variables, then run `npm run mobile:apk`. New Android releases are installed by installing the newer APK; unlike the PWA, Android app updates are not automatic.
 
 ## Scripts
