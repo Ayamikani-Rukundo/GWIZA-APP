@@ -227,8 +227,8 @@ function Landing({
               <p className="safety-note">GWIZA APP offers peer support, not diagnosis or emergency care. If you feel unsafe or need urgent help, contact a trusted adult, school counsellor, or local emergency services.</p>
             </div>
             <div className="install-pointers" aria-hidden="true">
-              <div className="install-pointer"><span>DESKTOP</span><div><Flame className="pointer-flame" size={34} /><ArrowDown className="pointer-arrow" size={66} strokeWidth={3} /><Flame className="pointer-flame" size={34} /></div></div>
-              <div className="install-pointer"><span>ANDROID PHONE</span><div><Flame className="pointer-flame" size={34} /><ArrowDown className="pointer-arrow" size={66} strokeWidth={3} /><Flame className="pointer-flame" size={34} /></div></div>
+              <div className="install-pointer"><span>DESKTOP</span><div><Flame className="pointer-flame" size={40} /><ArrowDown className="pointer-arrow" size={86} strokeWidth={3} /><Flame className="pointer-flame" size={40} /></div></div>
+              <div className="install-pointer"><span>ANDROID PHONE</span><div><Flame className="pointer-flame" size={40} /><ArrowDown className="pointer-arrow" size={86} strokeWidth={3} /><Flame className="pointer-flame" size={40} /></div></div>
             </div>
             <div className="install-actions">
               <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("desktop"); }}>
