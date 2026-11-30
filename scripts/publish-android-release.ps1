@@ -25,16 +25,15 @@ Assert-LastExitCode "Checking GitHub authentication"
 $mobileRoot = Join-Path $repoRoot "mobile"
 $appConfigPath = Join-Path $mobileRoot "app.json"
 $appConfig = Get-Content $appConfigPath -Raw | ConvertFrom-Json
-$easProjectId = $null
-if ($appConfig.expo.extra -and $appConfig.expo.extra.eas) {
-  $easProjectId = $appConfig.expo.extra.eas.projectId
-}
-if (-not $easProjectId) {
-  throw "Link this app to EAS once first: cd mobile; npx.cmd --yes eas-cli@latest login; npx.cmd --yes eas-cli@latest init. Commit the generated projectId, then rerun this script."
-}
 
 Push-Location $mobileRoot
 try {
+  $resolvedConfigText = (& npx.cmd expo config --json) -join "`n"
+  Assert-LastExitCode "Resolving the Expo configuration"
+  $resolvedConfig = $resolvedConfigText | ConvertFrom-Json
+  if (-not $resolvedConfig.extra.eas.projectId) {
+    throw "Link this app to EAS once first: cd mobile; npx.cmd --yes eas-cli@latest login; npx.cmd --yes eas-cli@latest init. Commit the generated projectId, then rerun this script."
+  }
   npx.cmd --yes eas-cli@latest whoami
   Assert-LastExitCode "Checking EAS authentication"
 } finally {
