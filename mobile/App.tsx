@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  StyleSheet, Text, TextInput, View, type ScrollViewInstance,
 } from "react-native";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
@@ -53,6 +53,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [screen, setScreen] = useState<Screen>("messages");
+  const [chatOpen, setChatOpen] = useState(false);
   const [homeVersion, setHomeVersion] = useState(0);
   const [dark, setDark] = useState(false);
   const [error, setError] = useState("");
@@ -139,33 +140,33 @@ export default function App() {
           <AuthScreen colors={colors} styles={styles} error={error} onError={setError} onSignedIn={setSession} />
         ) : (
           <>
-            <View style={styles.topBar}>
+            {!chatOpen && <View style={styles.topBar}>
               <View style={styles.brandIcon}><Image source={require("./assets/gwiza-logo.png")} style={styles.brandIconImage} resizeMode="contain" /></View>
-              <Pressable style={styles.topTitle} onPress={() => { setScreen("messages"); setHomeVersion((version) => version + 1); }} accessibilityRole="button" accessibilityLabel="Return to messages">
+              <Pressable style={styles.topTitle} onPress={() => { setChatOpen(false); setScreen("messages"); setHomeVersion((version) => version + 1); }} accessibilityRole="button" accessibilityLabel="Return to messages">
                 <Text style={styles.brand}>GWIZA APP</Text><Text style={styles.topSubtitle}>A space to share</Text>
               </Pressable>
               <Pressable style={styles.themeButton} onPress={toggleTheme}><Text style={styles.themeGlyph}>{dark ? "☀" : "☾"}</Text></Pressable>
-            </View>
+            </View>}
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
             <View style={styles.screen}>
               <Animated.View style={{ flex: 1, opacity: screenOpacity, transform: [{ translateY: screenOffset }] }}>
-                {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onError={setError} />}
+                {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onChatOpenChange={setChatOpen} onError={setError} />}
                 {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
                 {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
                 {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
               </Animated.View>
             </View>
-            <View style={styles.bottomBar}>
+            {!chatOpen && <View style={styles.bottomBar}>
               {([
                 ["messages", "◌", "Chats"], ["checkin", "♡", "Check-in"],
                 ["journal", "▤", "Journal"], ["profile", "◉", "You"],
               ] as const).map(([key, glyph, label]) => (
-                <Pressable key={key} style={styles.tab} onPress={() => setScreen(key)}>
+                <Pressable key={key} style={styles.tab} onPress={() => { setChatOpen(false); setScreen(key); }}>
                   <Text style={[styles.tabGlyph, screen === key && styles.tabActive]}>{glyph}</Text>
                   <Text style={[styles.tabLabel, screen === key && styles.tabActive]}>{label}</Text>
                 </Pressable>
               ))}
-            </View>
+            </View>}
           </>
         )}
       </SafeAreaView>
@@ -255,7 +256,7 @@ function Field({ label, styles, ...props }: { label: string; styles: ReturnType<
   return <View style={styles.field}>{label ? <Text style={styles.label}>{label}</Text> : null}<TextInput {...props} style={styles.input} placeholderTextColor={colorsMuted} autoCapitalize={props.autoCapitalize ?? "sentences"} /></View>;
 }
 
-function MobileMessages({ backend: client, profile, styles, colors, homeVersion, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; homeVersion: number; onError: (message: string) => void }) {
+function MobileMessages({ backend: client, profile, styles, colors, homeVersion, onChatOpenChange, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; homeVersion: number; onChatOpenChange: (open: boolean) => void; onError: (message: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [people, setPeople] = useState<{ id: string; display_name: string; role: string }[]>([]);
   const [active, setActive] = useState<Chat | null>(null);
@@ -276,11 +277,37 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   const [showGroup, setShowGroup] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupPeople, setGroupPeople] = useState<string[]>([]);
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
   const paneOpacity = useRef(new Animated.Value(0)).current;
   const paneOffset = useRef(new Animated.Value(7)).current;
+  const messageScroll = useRef<ScrollViewInstance | null>(null);
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   const draftKey = active ? `gwiza-chat-draft-${profile.id}-${active.id}` : null;
   const [draftReadyKey, setDraftReadyKey] = useState("");
+  useEffect(() => { onChatOpenChange(Boolean(active)); }, [active, onChatOpenChange]);
+  useEffect(() => {
+    const channel = client.channel("gwiza-community-presence", { config: { presence: { key: profile.id } } });
+    channel.on("presence", { event: "sync" }, () => {
+      setOnlineIds(new Set(Object.keys(channel.presenceState())));
+    }).subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void channel.track({ display_name: profile.display_name }).then((result) => {
+          if (result !== "ok") onError("Community presence is unavailable right now.");
+        });
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        onError("Community presence is unavailable right now.");
+      }
+    });
+    return () => { void client.removeChannel(channel); };
+  }, [client, onError, profile.display_name, profile.id]);
+  useEffect(() => {
+    if (!active) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setActive(null);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [active]);
   useEffect(() => {
     let activeRequest = true;
     setDraftReadyKey("");
@@ -519,7 +546,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous · share at your pace" : "A private, supportive space"}</Text></View></View>
       {active.kind === "anonymous" && <Text style={styles.anonBanner}>🔒 Your name is hidden from other circle members.</Text>}
-      <ScrollView style={styles.chatScroll} contentContainerStyle={styles.chatContent} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={messageScroll} style={styles.chatScroll} contentContainerStyle={styles.chatContent} keyboardShouldPersistTaps="handled" onContentSizeChange={() => messageScroll.current?.scrollToEnd({ animated: true })}>
         {messages.length === 0 && <Text style={styles.emptyHint}>Start with one small thought, or just listen.</Text>}
         {messages.map((message) => {
           const mine = myMessageIds.has(message.id);
@@ -574,7 +601,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       {chats.map((chat) => <Pressable style={styles.chatRow} key={chat.id} onPress={() => { setMessages([]); setActive(chat); }}><View style={[styles.chatAvatar, chat.kind === "anonymous" && styles.anonAvatar]}><Text style={styles.chatAvatarText}>{chat.kind === "anonymous" ? "◌" : (chat.title ?? "G").slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
       <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY</Text>
-      {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "GWIZA community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "GWIZA community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
     </ScrollView>
     </Animated.View>
@@ -912,7 +939,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 55, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
   chatAvatar: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: c.greenSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.greenDark, fontSize: 13, fontWeight: "700" },
   chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 12, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
-  personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
+  personAvatarWrap: { position: "relative" }, personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, onlineDot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#51b975" }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
   mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
   backButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center" }, backText: { color: c.greenDark, fontSize: 30, lineHeight: 32 }, chatTopText: { gap: 3 }, anonBanner: { paddingHorizontal: 12, paddingVertical: 9, color: c.greenDark, backgroundColor: c.greenSoft, fontSize: 9 },
   chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 },

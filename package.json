@@ -10,6 +10,7 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "tsc --noEmit",
     "bootstrap:admin": "node scripts/bootstrap-admin.mjs",
+    "seed:demo-users": "node scripts/create-demo-users.mjs",
     "mobile": "npm --prefix mobile start",
     "mobile:android": "npm --prefix mobile run android",
     "mobile:typecheck": "npm --prefix mobile run typecheck",

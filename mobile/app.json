@@ -13,6 +13,8 @@
     },
     "android": {
       "package": "rw.gwiza.app",
+      "versionCode": 1,
+      "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "foregroundImage": "assets/gwiza-logo.png",
