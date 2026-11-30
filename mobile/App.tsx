@@ -26,7 +26,7 @@ type Message = {
 };
 type Reaction = { message_id: string; emoji: string; reaction_count: number; reacted_by_me: boolean };
 type Delivery = { message_id: string; recipient_count: number; read_count: number };
-type Screen = "messages" | "checkin" | "journal" | "profile";
+type Screen = "home" | "messages" | "checkin" | "journal" | "profile";
 type Mood = { score: number; face: string; label: string };
 
 const config = Constants.expoConfig?.extra as { supabaseUrl?: string; supabaseAnonKey?: string } | undefined;
@@ -52,10 +52,12 @@ const roleOptions: { value: Role; label: string }[] = [
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
   const [authLoading, setAuthLoading] = useState(true);
-  const [screen, setScreen] = useState<Screen>("messages");
+  const [screen, setScreen] = useState<Screen>("home");
   const [chatOpen, setChatOpen] = useState(false);
   const [homeVersion, setHomeVersion] = useState(0);
+  const [pendingProfessionalId, setPendingProfessionalId] = useState("");
   const [dark, setDark] = useState(false);
   const [error, setError] = useState("");
   const screenOpacity = useRef(new Animated.Value(0)).current;
@@ -119,6 +121,29 @@ export default function App() {
     };
   }, [session]);
 
+  useEffect(() => {
+    if (!backend || !profile) { setOnlineIds(new Set()); return; }
+    let active = true;
+    const channel = backend.channel("gwiza-community-presence", { config: { presence: { key: profile.id } } });
+    channel.on("presence", { event: "sync" }, () => {
+      if (active) setOnlineIds(new Set(Object.keys(channel.presenceState())));
+    }).subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void channel.track({ display_name: profile.display_name }).then((result) => {
+          if (active && result !== "ok") setError("Community presence is unavailable right now.");
+        }).catch((reason: unknown) => {
+          if (active) setError(reason instanceof Error ? reason.message : "Community presence is unavailable right now.");
+        });
+      } else if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+        setError("Community presence is unavailable right now.");
+      }
+    });
+    return () => {
+      active = false;
+      void backend.removeChannel(channel);
+    };
+  }, [profile?.display_name, profile?.id]);
+
   const colors = dark ? night : day;
   const styles = useMemo(() => makeStyles(colors), [dark]);
   function toggleTheme() {
@@ -143,7 +168,7 @@ export default function App() {
           <>
             {!chatOpen && <View style={styles.topBar}>
               <View style={styles.brandIcon}><Image source={require("./assets/gwiza-logo.png")} style={styles.brandIconImage} resizeMode="contain" /></View>
-              <Pressable style={styles.topTitle} onPress={() => { setChatOpen(false); setScreen("messages"); setHomeVersion((version) => version + 1); }} accessibilityRole="button" accessibilityLabel="Return to messages">
+              <Pressable style={styles.topTitle} onPress={() => { setChatOpen(false); setScreen("home"); }} accessibilityRole="button" accessibilityLabel="Return to home">
                 <Text style={styles.brand}>GWIZA APP</Text><Text style={styles.topSubtitle}>A space to share</Text>
               </Pressable>
               <Pressable style={styles.themeButton} onPress={toggleTheme}><Text style={styles.themeGlyph}>{dark ? "☀" : "☾"}</Text></Pressable>
@@ -151,7 +176,8 @@ export default function App() {
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
             <View style={styles.screen}>
               <Animated.View style={{ flex: 1, opacity: screenOpacity, transform: [{ translateY: screenOffset }] }}>
-                {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onChatOpenChange={setChatOpen} onError={setError} />}
+                {screen === "home" && <MobileHomeDashboard backend={backend!} profile={profile} styles={styles} onlineIds={onlineIds} onNavigate={setScreen} onOpenProfessional={(person) => { setPendingProfessionalId(person.id); setScreen("messages"); }} />}
+                {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onlineIds={onlineIds} pendingProfessionalId={pendingProfessionalId} onContactHandled={setPendingProfessionalId} onChatOpenChange={setChatOpen} onError={setError} />}
                 {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
                 {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
                 {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
@@ -159,7 +185,7 @@ export default function App() {
             </View>
             {!chatOpen && <View style={styles.bottomBar}>
               {([
-                ["messages", "◌", "Chats"], ["checkin", "♡", "Check-in"],
+                ["home", "⌂", "Home"], ["messages", "◌", "Chats"], ["checkin", "♡", "Check-in"],
                 ["journal", "▤", "Journal"], ["profile", "◉", "You"],
               ] as const).map(([key, glyph, label]) => (
                 <Pressable key={key} style={styles.tab} onPress={() => { setChatOpen(false); setScreen(key); }}>
@@ -282,9 +308,224 @@ function MobileConfirmDialog({ visible, title, message, confirmLabel, styles, on
   );
 }
 
-function MobileMessages({ backend: client, profile, styles, colors, homeVersion, onChatOpenChange, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; homeVersion: number; onChatOpenChange: (open: boolean) => void; onError: (message: string) => void }) {
+function mobileDateKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+function mobileCheckinStreak(entries: { created_at: string }[]) {
+  const days = new Set(entries.map((entry) => mobileDateKey(new Date(entry.created_at))));
+  const cursor = new Date();
+  cursor.setHours(0, 0, 0, 0);
+  if (!days.has(mobileDateKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (streak < 60 && days.has(mobileDateKey(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+function MobileHomeDashboard({ backend: client, profile, styles, onlineIds, onNavigate, onOpenProfessional }: {
+  backend: SupabaseClient;
+  profile: Profile;
+  styles: ReturnType<typeof makeStyles>;
+  onlineIds: Set<string>;
+  onNavigate: (screen: Screen) => void;
+  onOpenProfessional: (person: Profile) => void;
+}) {
+  const [checkins, setCheckins] = useState<{ score: number; created_at: string }[]>([]);
+  const [professionals, setProfessionals] = useState<Profile[]>([]);
+  const [journalCount, setJournalCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    let refreshTimeout: ReturnType<typeof setTimeout> | null = null;
+    const refresh = async () => {
+      try {
+        const [checkinResult, journalResult, professionalResult] = await Promise.all([
+          client.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(120),
+          client.from("diary_entries").select("id", { count: "exact", head: true }).eq("user_id", profile.id),
+          client.from("profiles").select("id,display_name,role,school,avatar_url").eq("role", "psychologist").neq("id", profile.id).order("display_name").limit(32),
+        ]);
+        if (checkinResult.error) throw checkinResult.error;
+        if (journalResult.error) throw journalResult.error;
+        if (!active) return;
+        setCheckins((checkinResult.data ?? []) as { score: number; created_at: string }[]);
+        setJournalCount(journalResult.count ?? 0);
+        if (professionalResult.error) {
+          setLoadError(`Verified psychologists could not be loaded: ${professionalResult.error.message}`);
+        } else {
+          setProfessionals((professionalResult.data ?? []) as Profile[]);
+          setLoadError("");
+        }
+      } catch (reason) {
+        if (active) setLoadError(reason instanceof Error ? reason.message : "Your overview could not be refreshed.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    const scheduleRefresh = () => {
+      if (refreshTimeout !== null) clearTimeout(refreshTimeout);
+      refreshTimeout = setTimeout(() => { if (active) void refresh(); }, 180);
+    };
+    void refresh();
+    const channel = client.channel(`mobile-home-overview-${profile.id}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "mood_checkins", filter: `user_id=eq.${profile.id}`,
+      }, scheduleRefresh)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "diary_entries", filter: `user_id=eq.${profile.id}`,
+      }, scheduleRefresh)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "profiles",
+      }, scheduleRefresh)
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setLoadError("Live overview updates are temporarily unavailable; this view will keep checking.");
+        }
+      });
+    const fallbackTimer = setInterval(() => { if (active) void refresh(); }, 45000);
+    return () => {
+      active = false;
+      if (refreshTimeout) clearTimeout(refreshTimeout);
+      clearInterval(fallbackTimer);
+      void client.removeChannel(channel);
+    };
+  }, [client, profile.id]);
+
+  const today = new Date();
+  const todayKey = mobileDateKey(today);
+  const series = useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - 6);
+    const byDay = new Map<string, number>();
+    for (const entry of checkins) {
+      const key = mobileDateKey(new Date(entry.created_at));
+      if (!byDay.has(key)) byDay.set(key, entry.score);
+    }
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(start.getDate() + index);
+      return {
+        key: mobileDateKey(date),
+        label: new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date),
+        score: byDay.get(mobileDateKey(date)) ?? null,
+      };
+    });
+  }, [checkins]);
+  const lastSevenDays = new Date();
+  lastSevenDays.setHours(0, 0, 0, 0);
+  lastSevenDays.setDate(lastSevenDays.getDate() - 6);
+  const checksThisWeek = checkins.filter((entry) => new Date(entry.created_at) >= lastSevenDays).length;
+  const todayCheckin = checkins.find((entry) => mobileDateKey(new Date(entry.created_at)) === todayKey);
+  const todayMood = todayCheckin ? moods.find((mood) => mood.score === todayCheckin.score) : null;
+  const streak = mobileCheckinStreak(checkins);
+  const firstName = profile.display_name.trim().split(/\s+/)[0] || "there";
+  const hour = today.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const chartDescription = series.map((item) => `${item.label}: ${item.score === null ? "no check-in" : `${item.score} of 5`}`).join(", ");
+
+  return (
+    <ScrollView style={styles.page} contentContainerStyle={[styles.pageContent, styles.homePageContent]}>
+      <Text style={styles.eyebrow}>YOUR SPACE, AT YOUR PACE</Text>
+      <Text style={styles.pageTitle}>{greeting}, {firstName}</Text>
+      <Text style={[styles.bodyText, styles.homeIntro]}>A gentle look at your week. Your check-ins are for you—not a grade.</Text>
+
+      <View style={styles.homeHero}>
+        <Text style={styles.homeHeroKicker}>A LITTLE CARE, EVERY DAY</Text>
+        <Text style={styles.homeHeroTitle}>{todayMood ? `You checked in as ${todayMood.label.toLowerCase()} today.` : "Make a little room for how today feels."}</Text>
+        <Text style={styles.homeHeroCopy}>{todayMood ? "Thanks for taking a moment for yourself. You can revisit your check-in whenever you need." : "A quick, private check-in can help you notice what you need—no pressure to have the perfect words."}</Text>
+        <Pressable style={styles.homeHeroButton} onPress={() => onNavigate("checkin")} accessibilityRole="button">
+          <Text style={styles.homeHeroButtonText}>{todayMood ? "View today's check-in  →" : "Check in today  →"}</Text>
+        </Pressable>
+        <View style={styles.homeHeroOrb} pointerEvents="none"><Text style={styles.homeHeroHeart}>♡</Text></View>
+      </View>
+
+      <Pressable style={styles.homeSupportCallout} onPress={() => onNavigate("messages")} accessibilityRole="button">
+        <Text style={styles.homeSupportIcon}>✚</Text>
+        <View style={styles.homeSupportCopy}><Text style={styles.homeSupportTitle}>Talk with a verified psychologist</Text><Text style={styles.homeSupportCaption}>Browse professional support at your pace.</Text></View>
+        <Text style={styles.homeActionArrow}>›</Text>
+      </Pressable>
+
+      <View style={styles.homeStats}>
+        <View style={styles.homeStatCard}><Text style={styles.homeStatIcon}>◷</Text><View style={styles.homeStatCopy}><Text style={styles.homeStatLabel}>CHECK-INS · LAST 7 DAYS</Text><Text style={styles.homeStatValue}>{loading ? "—" : `${checksThisWeek} / 7`}</Text><Text style={styles.homeStatCaption}>little moments for you</Text></View></View>
+        <View style={styles.homeStatCard}><Text style={[styles.homeStatIcon, styles.homeJournalIcon]}>▤</Text><View style={styles.homeStatCopy}><Text style={styles.homeStatLabel}>PRIVATE JOURNAL</Text><Text style={styles.homeStatValue}>{loading ? "—" : journalCount}</Text><Text style={styles.homeStatCaption}>{journalCount === 1 ? "reflection saved" : "reflections saved"}</Text></View></View>
+        <View style={styles.homeStatCard}><Text style={[styles.homeStatIcon, styles.homeStreakIcon]}>✦</Text><View style={styles.homeStatCopy}><Text style={styles.homeStatLabel}>CHECK-IN STREAK</Text><Text style={styles.homeStatValue}>{loading ? "—" : streak}</Text><Text style={styles.homeStatCaption}>{streak === 1 ? "day in a row" : "days in a row"}</Text></View></View>
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.homeSectionHeading}>
+          <View><Text style={styles.sectionLabel}>PROFESSIONAL SUPPORT</Text><Text style={styles.sectionTitle}>Verified psychologists</Text></View>
+          <Pressable style={styles.smallAction} onPress={() => onNavigate("messages")}><Text style={styles.smallActionText}>Connect</Text></Pressable>
+        </View>
+        {professionals.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.homeProfessionalList}>
+            {professionals.map((person) => {
+              const online = onlineIds.has(person.id);
+              return <Pressable key={person.id} style={styles.homeProfessionalCard} onPress={() => onOpenProfessional(person)} accessibilityRole="button" accessibilityLabel={`Start a chat with verified psychologist ${person.display_name}`}>
+                <View style={styles.homeProfessionalAvatar}>
+                  {person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.homeProfessionalPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}
+                  <View style={[styles.homeProfessionalDot, online && styles.homeProfessionalDotOnline]} />
+                </View>
+                <Text style={styles.homeProfessionalName} numberOfLines={1}>{person.display_name}</Text>
+                <Text style={styles.homeProfessionalRole} numberOfLines={1}>{person.school || "Verified psychologist"}</Text>
+                <Text style={[styles.homeProfessionalStatus, online && styles.homeProfessionalStatusOnline]}>{online ? "Online now" : "Verified"}</Text>
+              </Pressable>;
+            })}
+          </ScrollView>
+        ) : <Text style={styles.emptyHint}>{loading ? "Finding verified psychologists…" : loadError ? "The psychologist list is temporarily unavailable." : "Verified psychologists will appear here when they join GWIZA."}</Text>}
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.homeSectionHeading}>
+          <View><Text style={styles.sectionLabel}>YOUR LAST 7 DAYS</Text><Text style={styles.sectionTitle}>Your check-in rhythm</Text></View>
+          <Pressable style={styles.smallAction} onPress={() => onNavigate("checkin")}><Text style={styles.smallActionText}>Check in</Text></Pressable>
+        </View>
+        {loading ? <Text style={styles.emptyHint}>Loading your private check-ins…</Text> : series.some((item) => item.score !== null) ? (
+          <>
+            <View style={styles.homeChart} accessibilityRole="image" accessibilityLabel={`Self-reported mood check-ins, 1 means heavy and 5 means good. ${chartDescription}`}>
+              {series.map((item) => (
+                <View style={styles.homeChartDay} key={item.key}>
+                  <Text style={styles.homeChartScore}>{item.score ?? "—"}</Text>
+                  <View style={styles.homeChartTrack}>
+                    {item.score !== null && <View style={[styles.homeChartBar, { height: `${item.score * 20}%` }]} />}
+                  </View>
+                  <Text style={styles.homeChartLabel}>{item.label}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={styles.homeChartFoot}>1 = heavy · 5 = good · only your check-ins are shown, not a diagnosis.</Text>
+          </>
+        ) : (
+          <View style={styles.homeChartEmpty}>
+            <Text style={styles.homeEmptyGlyph}>⌁</Text>
+            <Text style={styles.sectionTitle}>{checkins.length ? "No check-ins in the last seven days." : "Your rhythm starts with one check-in."}</Text>
+            <Text style={styles.smallMuted}>{checkins.length ? "Your earlier check-ins remain in your personal history." : "Your own check-ins will appear here. Nothing is filled in for you."}</Text>
+            <Pressable style={styles.smallAction} onPress={() => onNavigate("checkin")}><Text style={styles.smallActionText}>Start a check-in</Text></Pressable>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionLabel}>WHEN YOU'RE READY</Text>
+        <Text style={styles.sectionTitle}>Choose your next step</Text>
+        <View style={styles.homeActionList}>
+          <Pressable style={styles.homeActionRow} onPress={() => onNavigate("journal")}><Text style={styles.homeActionGlyph}>▤</Text><View style={styles.homeActionCopy}><Text style={styles.homeActionTitle}>Write it out</Text><Text style={styles.smallMuted}>Your journal is private to you.</Text></View><Text style={styles.homeActionArrow}>›</Text></Pressable>
+          <Pressable style={styles.homeActionRow} onPress={() => onNavigate("messages")}><Text style={[styles.homeActionGlyph, styles.homeChatGlyph]}>◌</Text><View style={styles.homeActionCopy}><Text style={styles.homeActionTitle}>Find a listening ear</Text><Text style={styles.smallMuted}>Connect with your community.</Text></View><Text style={styles.homeActionArrow}>›</Text></Pressable>
+        </View>
+      </View>
+      {loadError ? <Text style={styles.homeDataError} accessibilityRole="alert">{loadError}</Text> : null}
+      <Text style={styles.safetyText}>Your journal and check-ins are private to you. GWIZA offers peer support, not diagnosis or emergency care.</Text>
+    </ScrollView>
+  );
+}
+
+function MobileMessages({ backend: client, profile, styles, colors, homeVersion, onlineIds, pendingProfessionalId, onContactHandled, onChatOpenChange, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; homeVersion: number; onlineIds: Set<string>; pendingProfessionalId: string; onContactHandled: (id: string) => void; onChatOpenChange: (open: boolean) => void; onError: (message: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
-  const [people, setPeople] = useState<{ id: string; display_name: string; role: string }[]>([]);
+  const [people, setPeople] = useState<Profile[]>([]);
   const [active, setActive] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [myMessageIds, setMyMessageIds] = useState<Set<string>>(() => new Set());
@@ -306,32 +547,17 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   const [actionChat, setActionChat] = useState<Chat | null>(null);
   const [confirmDeleteChat, setConfirmDeleteChat] = useState<Chat | null>(null);
   const [confirmDeleteMessageId, setConfirmDeleteMessageId] = useState("");
-  const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
   const paneOpacity = useRef(new Animated.Value(0)).current;
   const paneOffset = useRef(new Animated.Value(7)).current;
   const messageScroll = useRef<ScrollViewInstance | null>(null);
   const busyRef = useRef(false);
+  const pendingProfessionalRef = useRef("");
   const suppressChatOpen = useRef(false);
   const shouldStickToBottom = useRef(true);
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   const draftKey = active ? `gwiza-chat-draft-${profile.id}-${active.id}` : null;
   const [draftReadyKey, setDraftReadyKey] = useState("");
   useEffect(() => { onChatOpenChange(Boolean(active)); }, [active, onChatOpenChange]);
-  useEffect(() => {
-    const channel = client.channel("gwiza-community-presence", { config: { presence: { key: profile.id } } });
-    channel.on("presence", { event: "sync" }, () => {
-      setOnlineIds(new Set(Object.keys(channel.presenceState())));
-    }).subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        void channel.track({ display_name: profile.display_name }).then((result) => {
-          if (result !== "ok") onError("Community presence is unavailable right now.");
-        });
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        onError("Community presence is unavailable right now.");
-      }
-    });
-    return () => { void client.removeChannel(channel); };
-  }, [client, onError, profile.display_name, profile.id]);
   useEffect(() => {
     if (!active) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -395,9 +621,13 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
           ? { ...chat, title: partnerNames.get(chat.id) ?? chat.title }
           : chat));
       } else setChats([]);
-      const { data: peopleData, error: peopleError } = await client.from("profiles").select("id,display_name,role").neq("id", profile.id).order("display_name").limit(30);
-      if (peopleError) onError(peopleError.message);
-      else setPeople((peopleData ?? []) as typeof people);
+      const [professionalResult, memberResult] = await Promise.all([
+        client.from("profiles").select("id,display_name,role,school,avatar_url").eq("role", "psychologist").neq("id", profile.id).order("display_name").limit(32),
+        client.from("profiles").select("id,display_name,role,school,avatar_url").neq("role", "psychologist").neq("id", profile.id).order("display_name").limit(80),
+      ]);
+      if (professionalResult.error) onError(professionalResult.error.message);
+      if (memberResult.error) onError(memberResult.error.message);
+      setPeople([...(professionalResult.data ?? []), ...(memberResult.data ?? [])] as Profile[]);
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "The community list could not be refreshed.");
     } finally {
@@ -405,6 +635,18 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     }
   }, [client, onError, profile.id]);
   useEffect(() => { void load(true); }, [load]);
+  useEffect(() => {
+    if (!pendingProfessionalId) {
+      pendingProfessionalRef.current = "";
+      return;
+    }
+    if (pendingProfessionalRef.current === pendingProfessionalId) return;
+    const person = people.find((item) => item.id === pendingProfessionalId);
+    if (!person) return;
+    pendingProfessionalRef.current = pendingProfessionalId;
+    onContactHandled("");
+    void openPerson(person);
+  }, [onContactHandled, pendingProfessionalId, people]);
   useEffect(() => {
     let active = true;
     let refreshTimeout: ReturnType<typeof setTimeout>;
@@ -712,8 +954,11 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
         );
       })}
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
-      <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY</Text>
-      {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "GWIZA community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      <Text style={[styles.sectionLabel, styles.peopleLabel]}>VERIFIED PSYCHOLOGISTS</Text>
+      {people.filter((person) => person.role === "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}, verified psychologist${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}>{person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.personPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}</View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.school || "Verified GWIZA professional"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      {!people.some((person) => person.role === "psychologist") && <Text style={styles.emptyHint}>No verified psychologists are listed yet.</Text>}
+      <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY MEMBERS</Text>
+      {people.filter((person) => person.role !== "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>GWIZA community member</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
     </ScrollView>
     </Animated.View>
@@ -1048,18 +1293,18 @@ function MobileProfile({ backend: client, profile, session, styles, colors, onSi
   </ScrollView>;
 }
 
-type Palette = { background: string; surface: string; surfaceAlt: string; ink: string; muted: string; muted2: string; line: string; green: string; greenDark: string; greenSoft: string; danger: string };
-const day: Palette = { background: "#f6f8f6", surface: "#ffffff", surfaceAlt: "#f0f4f0", ink: "#28352d", muted: "#78837b", muted2: "#a1aaa2", line: "#e5ebe5", green: "#349e62", greenDark: "#26784a", greenSoft: "#e8f4eb", danger: "#a64037" };
-const night: Palette = { background: "#000000", surface: "#000000", surfaceAlt: "#090b09", ink: "#e9eee9", muted: "#9aa79d", muted2: "#758177", line: "#29322b", green: "#61cb83", greenDark: "#5fc17c", greenSoft: "#1b2b20", danger: "#f2a89d" };
+type Palette = { background: string; surface: string; surfaceAlt: string; ink: string; muted: string; muted2: string; line: string; green: string; greenDark: string; greenSoft: string; blue: string; blueDark: string; blueSoft: string; danger: string };
+const day: Palette = { background: "#f4f8fa", surface: "#ffffff", surfaceAlt: "#f0f6f8", ink: "#183545", muted: "#6f8490", muted2: "#9aabb4", line: "#e1eaee", green: "#3a9864", greenDark: "#28774e", greenSoft: "#e5f3e9", blue: "#2c81a6", blueDark: "#1d688b", blueSoft: "#e6f1f7", danger: "#a64037" };
+const night: Palette = { background: "#000000", surface: "#000000", surfaceAlt: "#080d11", ink: "#e4eef2", muted: "#9aafb8", muted2: "#718892", line: "#202b31", green: "#62c587", greenDark: "#49a96e", greenSoft: "#14271a", blue: "#7fb9d7", blueDark: "#5599bb", blueSoft: "#10232d", danger: "#f2a89d" };
 const colorsMuted = "#a0aaa3";
 const makeStyles = (c: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.background }, center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: c.background },
-  topBar: { height: 53, flexDirection: "row", alignItems: "center", paddingHorizontal: 13, backgroundColor: c.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+  topBar: { height: 56, flexDirection: "row", alignItems: "center", paddingHorizontal: 15, backgroundColor: c.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, elevation: 2 },
   brandIcon: { width: 31, height: 31, alignItems: "center", justifyContent: "center", borderRadius: 10, overflow: "hidden" }, brandIconImage: { width: 31, height: 31 },
-  topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.muted, fontSize: 9 },
+  topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.blue, fontSize: 9 },
   themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
-  screen: { flex: 1 }, bottomBar: { height: 57, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
-  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 10 }, tabActive: { color: c.green, fontWeight: "700" },
+  screen: { flex: 1 }, bottomBar: { height: 59, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface, elevation: 8 },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 10 }, tabActive: { color: c.blue, fontWeight: "700" },
   authWrap: { flex: 1, backgroundColor: c.background }, authScroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 22, paddingVertical: 24 },
   authLogo: { width: 42, height: 42, alignItems: "center", justifyContent: "center", marginBottom: 17, borderRadius: 14, overflow: "hidden" }, authLogoImage: { width: 42, height: 42 },
   authEyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.5 }, authTitle: { marginTop: 14, color: c.ink, fontSize: 32, lineHeight: 38, fontWeight: "600", letterSpacing: -1.3 },
@@ -1069,13 +1314,44 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   field: { marginBottom: 11 }, label: { marginBottom: 6, color: c.ink, fontSize: 10, fontWeight: "700" }, input: { minHeight: 43, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, color: c.ink, fontSize: 12 },
   passwordLabel: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, showPassword: { marginBottom: 6, color: c.greenDark, fontSize: 10, fontWeight: "600" },
   roleRow: { gap: 6, paddingBottom: 11 }, roleChip: { paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: c.line }, roleSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, roleText: { color: c.muted, fontSize: 9 }, roleTextActive: { color: c.greenDark, fontWeight: "700" },
-  primary: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 7, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.green }, primaryText: { color: "#fff", fontSize: 11, fontWeight: "700" }, disabled: { opacity: .6 },
+  primary: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 7, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.blue }, primaryText: { color: "#fff", fontSize: 11, fontWeight: "700" }, disabled: { opacity: .6 },
   safetyText: { marginTop: 15, color: c.muted2, fontSize: 9, lineHeight: 15 }, errorBanner: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.surfaceAlt }, errorText: { color: c.danger, fontSize: 10, lineHeight: 15 },
   page: { flex: 1, backgroundColor: c.background }, pageContent: { padding: 13, paddingBottom: 20 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
-  eyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.1 }, pageTitle: { marginTop: 6, color: c.ink, fontSize: 28, fontWeight: "700", letterSpacing: -.8 }, sectionTitle: { color: c.ink, fontSize: 15, fontWeight: "700" }, bodyText: { marginTop: 5, marginBottom: 10, color: c.muted, fontSize: 12, lineHeight: 18 },
-  smallMuted: { color: c.muted, fontSize: 10 }, sectionLabel: { marginTop: 12, marginBottom: 7, color: c.muted, fontSize: 9, fontWeight: "800", letterSpacing: .9 }, smallAction: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: c.greenSoft }, smallActionText: { color: c.greenDark, fontSize: 11, fontWeight: "700" },
+  homePageContent: { paddingBottom: 28 }, homeIntro: { marginBottom: 11 },
+  homeHero: { position: "relative", overflow: "hidden", marginTop: 3, padding: 15, borderRadius: 12, backgroundColor: c.blueDark },
+  homeHeroKicker: { color: "#d8edf6", fontSize: 8, fontWeight: "800", letterSpacing: 1 },
+  homeHeroTitle: { maxWidth: 340, marginTop: 9, color: "#fff", fontSize: 20, lineHeight: 25, fontWeight: "700", letterSpacing: -.4 },
+  homeHeroCopy: { maxWidth: 350, marginTop: 5, color: "#e4f0f5", fontSize: 10, lineHeight: 16 },
+  homeHeroButton: { alignSelf: "flex-start", minHeight: 35, justifyContent: "center", marginTop: 11, paddingHorizontal: 11, borderRadius: 7, backgroundColor: "#fff" },
+  homeHeroButtonText: { color: c.blueDark, fontSize: 10, fontWeight: "700" },
+  homeHeroOrb: { position: "absolute", right: -37, bottom: -53, width: 142, height: 142, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.22)", borderRadius: 72, backgroundColor: "rgba(255,255,255,0.07)" },
+  homeHeroHeart: { color: "rgba(255,255,255,0.44)", fontSize: 64 },
+  homeSupportCallout: { minHeight: 65, flexDirection: "row", alignItems: "center", gap: 10, marginTop: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 9, borderWidth: 1, borderColor: c.greenSoft, backgroundColor: c.surface },
+  homeSupportIcon: { width: 34, height: 34, overflow: "hidden", borderRadius: 10, backgroundColor: c.blueSoft, color: c.blueDark, textAlign: "center", textAlignVertical: "center", fontSize: 18, fontWeight: "700" },
+  homeSupportCopy: { flex: 1, gap: 3 }, homeSupportTitle: { color: c.ink, fontSize: 10, fontWeight: "700" }, homeSupportCaption: { color: c.muted, fontSize: 9 },
+  homeStats: { gap: 6, marginTop: 9 }, homeStatCard: { minHeight: 66, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 9, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface },
+  homeStatIcon: { width: 34, height: 34, overflow: "hidden", borderRadius: 10, backgroundColor: c.greenSoft, color: c.greenDark, textAlign: "center", textAlignVertical: "center", fontSize: 19, fontWeight: "700" }, homeJournalIcon: { color: c.blueDark, backgroundColor: c.blueSoft }, homeStreakIcon: { color: "#d39448", backgroundColor: "#fbf1e4" },
+  homeStatCopy: { flex: 1, gap: 2 }, homeStatLabel: { color: c.muted, fontSize: 8, fontWeight: "800", letterSpacing: .55 }, homeStatValue: { color: c.ink, fontSize: 19, lineHeight: 22, fontWeight: "700" }, homeStatCaption: { color: c.muted2, fontSize: 9 },
+  homeProfessionalList: { gap: 8, paddingTop: 5, paddingBottom: 2 }, homeProfessionalCard: { width: 126, minHeight: 132, alignItems: "center", gap: 4, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: c.line, backgroundColor: c.surfaceAlt },
+  homeProfessionalAvatar: { position: "relative", width: 50, height: 50, alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 2, borderColor: c.surface, borderRadius: 25, backgroundColor: c.greenSoft },
+  homeProfessionalPhoto: { width: 50, height: 50, borderRadius: 25 }, personPhoto: { width: 34, height: 34, borderRadius: 17 },
+  homeProfessionalDot: { position: "absolute", right: 0, bottom: 1, width: 11, height: 11, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#9aa4a0" },
+  homeProfessionalDotOnline: { backgroundColor: "#39b876" }, homeProfessionalName: { maxWidth: "100%", color: c.ink, fontSize: 10, fontWeight: "700" },
+  homeProfessionalRole: { maxWidth: "100%", color: c.muted, fontSize: 8 }, homeProfessionalStatus: { marginTop: 2, color: c.muted2, fontSize: 8 },
+  homeProfessionalStatusOnline: { color: c.greenDark, fontWeight: "700" },
+  homeSectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  homeChart: { height: 132, flexDirection: "row", alignItems: "flex-end", gap: 6, marginTop: 14, paddingTop: 4 },
+  homeChartDay: { flex: 1, height: "100%", alignItems: "center", justifyContent: "flex-end" }, homeChartScore: { height: 14, color: c.muted, fontSize: 8, fontWeight: "600" },
+  homeChartTrack: { width: "72%", height: 89, justifyContent: "flex-end", overflow: "hidden", borderBottomWidth: 1, borderBottomColor: c.line, borderRadius: 5, backgroundColor: c.surfaceAlt },
+  homeChartBar: { width: "100%", borderTopLeftRadius: 5, borderTopRightRadius: 5, backgroundColor: c.blue }, homeChartLabel: { marginTop: 5, color: c.muted, fontSize: 8 }, homeChartFoot: { marginTop: 7, color: c.muted2, fontSize: 8, lineHeight: 13 },
+  homeChartEmpty: { alignItems: "center", gap: 7, paddingVertical: 17 }, homeEmptyGlyph: { color: c.green, fontSize: 24 },
+  homeActionList: { marginTop: 8 }, homeActionRow: { minHeight: 53, flexDirection: "row", alignItems: "center", gap: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line },
+  homeActionGlyph: { width: 30, height: 30, overflow: "hidden", borderRadius: 8, backgroundColor: c.greenSoft, color: c.greenDark, textAlign: "center", textAlignVertical: "center", fontSize: 17 },
+  homeChatGlyph: { color: "#7486a1", backgroundColor: c.surfaceAlt }, homeActionCopy: { flex: 1, gap: 2 }, homeActionTitle: { color: c.ink, fontSize: 10, fontWeight: "700" }, homeActionArrow: { color: c.muted2, fontSize: 23 }, homeDataError: { marginTop: 8, color: c.danger, fontSize: 10, lineHeight: 15 },
+  eyebrow: { color: c.blueDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.1 }, pageTitle: { marginTop: 6, color: c.ink, fontSize: 28, fontWeight: "700", letterSpacing: -.8 }, sectionTitle: { color: c.ink, fontSize: 15, fontWeight: "700" }, bodyText: { marginTop: 5, marginBottom: 10, color: c.muted, fontSize: 12, lineHeight: 18 },
+  smallMuted: { color: c.muted, fontSize: 10 }, sectionLabel: { marginTop: 12, marginBottom: 7, color: c.muted, fontSize: 9, fontWeight: "800", letterSpacing: .9 }, smallAction: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: c.blueSoft }, smallActionText: { color: c.blueDark, fontSize: 11, fontWeight: "700" },
   refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRowWrap: { flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, chatRowInside: { flex: 1, borderBottomWidth: 0 }, chatRowMore: { width: 35, height: 45, alignItems: "center", justifyContent: "center" }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 55, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
-  chatAvatar: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: c.greenSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.greenDark, fontSize: 13, fontWeight: "700" },
+  chatAvatar: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: c.blueSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.blueDark, fontSize: 13, fontWeight: "700" },
   chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 12, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
   personAvatarWrap: { position: "relative" }, personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, onlineDot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#51b975" }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
   mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
@@ -1083,7 +1359,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 },
   messageRow: { maxWidth: "91%", marginBottom: 5 }, messageRowMine: { alignSelf: "flex-end", alignItems: "flex-end" }, messageRowOther: { alignSelf: "flex-start", alignItems: "flex-start" },
   messageBubble: { maxWidth: "100%", paddingHorizontal: 11, paddingVertical: 9, borderRadius: 13 }, myBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4, backgroundColor: c.green }, theirBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4, backgroundColor: c.surfaceAlt },
-  messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, messageAlias: { marginBottom: 4, color: c.greenDark, fontSize: 8, fontWeight: "700" }, forwardedText: { marginBottom: 4, color: c.muted, fontSize: 8, fontStyle: "italic" }, replyQuote: { marginBottom: 5, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: c.green, color: c.muted, fontSize: 9 },
+  messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, messageAlias: { marginBottom: 4, color: c.greenDark, fontSize: 8, fontWeight: "700" }, forwardedText: { marginBottom: 4, color: c.muted, fontSize: 8, fontStyle: "italic" }, replyQuote: { marginBottom: 5, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: c.blue, color: c.muted, fontSize: 9 },
   messageEdited: { marginTop: 3, color: c.muted2, fontSize: 7, fontStyle: "italic" }, messageMeta: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, marginTop: 4 }, messageTime: { color: c.muted2, fontSize: 7 }, readTicks: { color: c.muted2, fontSize: 9, fontWeight: "700" }, readTicksActive: { color: "#168de0" }, messageMore: { color: c.muted2, fontSize: 15, lineHeight: 15 },
   reactionRow: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 6 }, reactionChip: { flexDirection: "row", alignItems: "center", gap: 3, minHeight: 23, paddingHorizontal: 6, borderRadius: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, reactionChipActive: { borderColor: c.green, backgroundColor: c.greenSoft }, reactionEmoji: { fontSize: 12 }, reactionCount: { color: c.muted, fontSize: 8 },
   messageActions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 5, padding: 5, borderWidth: 1, borderColor: c.line, borderRadius: 8, backgroundColor: c.surface }, messageAction: { paddingHorizontal: 7, paddingVertical: 6, borderRadius: 5, backgroundColor: c.surfaceAlt }, messageActionText: { color: c.ink, fontSize: 8, fontWeight: "600" }, messageActionDanger: { color: c.danger, fontSize: 8, fontWeight: "700" },
@@ -1091,8 +1367,8 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   replyingBanner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.greenSoft }, replyingText: { flex: 1, color: c.greenDark, fontSize: 9 }, cancelReply: { paddingHorizontal: 8, color: c.muted, fontSize: 18 },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: 7, padding: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
   composerInput: { flex: 1, maxHeight: 100, minHeight: 39, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 20, backgroundColor: c.surfaceAlt, color: c.ink, fontSize: 11 }, composerEmojiButton: { width: 34, height: 37, alignItems: "center", justifyContent: "center" }, composerEmojiText: { color: c.greenDark, fontSize: 22 }, composerEmojiPicker: { maxHeight: 42, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surfaceAlt },
-  editMessageInput: { minHeight: 95, marginTop: 12, textAlignVertical: "top" }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.green }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
-  card: { marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, moods: { flexDirection: "row", gap: 5, marginTop: 12, marginBottom: 9 }, moodOption: { flex: 1, minHeight: 60, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 21 }, moodLabel: { color: c.muted, fontSize: 9 },
+  editMessageInput: { minHeight: 95, marginTop: 12, textAlignVertical: "top" }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.blue }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
+  card: { marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, shadowColor: c.blueDark, shadowOpacity: .05, shadowRadius: 8, elevation: 1 }, moods: { flexDirection: "row", gap: 5, marginTop: 12, marginBottom: 9 }, moodOption: { flex: 1, minHeight: 60, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 21 }, moodLabel: { color: c.muted, fontSize: 9 },
   moodHint: { marginTop: 3, color: c.greenDark, fontSize: 10, lineHeight: 15 }, supportChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, supportChip: { minHeight: 32, alignItems: "center", justifyContent: "center", paddingHorizontal: 9, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, supportChipActive: { borderColor: c.green, backgroundColor: c.greenSoft }, supportChipText: { color: c.muted, fontSize: 10 },
   nextStep: { marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: c.greenSoft }, draftStatus: { marginTop: 8, color: c.muted2, fontSize: 9, lineHeight: 14 },
   noteCaption: { marginTop: 11 }, noteInput: { minHeight: 72, textAlignVertical: "top" }, successText: { marginTop: 8, color: c.greenDark, fontSize: 11, lineHeight: 16 }, historyRow: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, historyMood: { marginLeft: "auto", color: c.ink, fontSize: 10 },

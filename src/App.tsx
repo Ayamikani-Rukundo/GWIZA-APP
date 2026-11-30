@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, Check,
+  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, CalendarDays, Check,
   CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
   FileDown, Flame, Forward, Heart, LogOut, Menu, MessageCircle, Moon,
-  MoreHorizontal, Pencil, Plus, Search, Send, Settings, ShieldCheck, Smile,
-  Sun, Trash2, Users, X,
+  LayoutDashboard, MoreHorizontal, Pencil, Plus, Search, Send, Settings, ShieldCheck, Smile,
+  Sparkles, Sun, Trash2, Users, X,
 } from "lucide-react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
 import type { AppRole, ChatMessage, Conversation, MessageDelivery, MessageReaction, Profile } from "./supabase";
 
 type AuthMode = "signin" | "signup";
-type View = "chats" | "checkin" | "journal" | "people" | "settings" | "admin";
+type View = "home" | "chats" | "checkin" | "journal" | "people" | "settings" | "admin";
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 
 const roleOptions: { value: AppRole; label: string }[] = [
@@ -397,7 +397,7 @@ function Workspace({
   onNotice: (message: string) => void;
   notice: string;
 }) {
-  const [view, setView] = useState<View>("chats");
+  const [view, setView] = useState<View>("home");
   const [mobileNav, setMobileNav] = useState(false);
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -436,10 +436,18 @@ function Workspace({
           ? { ...conversation, title: partnerNames.get(conversation.id) ?? conversation.title }
           : conversation));
       } else setConversations([]);
-      if (view === "people" || view === "chats") {
-        const { data, error } = await supabase.from("profiles").select("id,display_name,role,school,avatar_url,created_at").neq("id", profile.id).order("display_name").limit(80);
+      if (view === "home") {
+        const { data, error } = await supabase.from("profiles").select("id,display_name,role,school,avatar_url").eq("role", "psychologist").neq("id", profile.id).order("display_name").limit(32);
         if (error) onNotice(error.message);
         setPeople((data ?? []) as Profile[]);
+      } else if (view === "people" || view === "chats") {
+        const [professionalResult, memberResult] = await Promise.all([
+          supabase.from("profiles").select("id,display_name,role,school,avatar_url,created_at").eq("role", "psychologist").neq("id", profile.id).order("display_name").limit(32),
+          supabase.from("profiles").select("id,display_name,role,school,avatar_url,created_at").neq("role", "psychologist").neq("id", profile.id).order("display_name").limit(80),
+        ]);
+        if (professionalResult.error) onNotice(professionalResult.error.message);
+        if (memberResult.error) onNotice(memberResult.error.message);
+        setPeople([...(professionalResult.data ?? []), ...(memberResult.data ?? [])] as Profile[]);
       }
     } catch (error) {
       onNotice(`Workspace data could not be refreshed: ${getErrorMessage(error)}`);
@@ -484,23 +492,34 @@ function Workspace({
     if (error) onNotice(error.message);
   };
 
+  const openPerson = useCallback(async (person: Profile) => {
+    const { data, error } = await supabase!.rpc("open_direct_conversation", { other_user: person.id });
+    if (error) { onNotice(error.message); return; }
+    const conversation = { id: data as string, kind: "direct", title: person.display_name, created_at: new Date().toISOString() } as Conversation;
+    setView("chats");
+    setActiveConversation(conversation);
+  }, [onNotice]);
+
   const nav: { key: View; label: string; icon: typeof MessageCircle }[] = [
+    { key: "home", label: "Home", icon: LayoutDashboard },
     { key: "chats", label: "Messages", icon: MessageCircle },
     { key: "people", label: "Community", icon: Users },
     { key: "checkin", label: "Daily check-in", icon: Heart },
     { key: "journal", label: "My journal", icon: BookHeart },
   ];
+  const sectionLabel = nav.find((item) => item.key === view)?.label
+    ?? (view === "admin" ? "Admin portal" : "Profile & settings");
 
   return (
     <div className="app-shell">
       <header className="mobile-header">
         <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
-        <button className="mobile-brand" onClick={() => { setView("chats"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to messages"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
+        <button className="mobile-brand" onClick={() => { setView("home"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
         <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
       </header>
       <aside className={`sidebar ${mobileNav ? "nav-open" : ""}`}>
         <div className="sidebar-brand">
-          <button className="sidebar-home" onClick={() => { setView("chats"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to messages">
+          <button className="sidebar-home" onClick={() => { setView("home"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home">
             <img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span>
           </button>
           <button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button>
@@ -534,14 +553,25 @@ function Workspace({
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation" />}
       <main className="workspace-main">
+        <header className="workspace-topbar">
+          <div className="workspace-topbar-context">
+            <span className="topbar-kicker"><span className="community-dot" /> GWIZA COMMUNITY</span>
+            <strong>{sectionLabel}</strong>
+          </div>
+          <div className="topbar-actions">
+            <span className="topbar-date"><CalendarDays size={14} />{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span>
+            <button className="topbar-icon" onClick={onToggleTheme} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
+            <button className="topbar-icon" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open profile and settings"><Settings size={16} /></button>
+            <button className="topbar-profile" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open your profile settings">
+              <span className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</span>
+              <span className="topbar-profile-details"><b>{profile.display_name}</b><small>{roleOptions.find((item) => item.value === profile.role)?.label ?? "Community member"}</small></span>
+            </button>
+          </div>
+        </header>
         {notice && <div className="notice-banner" role="status">{notice}<button className="icon-button" onClick={() => onNotice("")} aria-label="Dismiss"><X size={14} /></button></div>}
-        {view === "chats" && <Messages profile={profile} conversations={conversations} people={people} onlineIds={onlineIds} loading={loading} active={activeConversation} setActive={setActiveConversation} refresh={refresh} onNotice={onNotice} />}
-        {view === "people" && <Community people={people} onlineIds={onlineIds} onOpen={async (person) => {
-          const { data, error } = await supabase!.rpc("open_direct_conversation", { other_user: person.id });
-          if (error) { onNotice(error.message); return; }
-          const conversation = { id: data as string, kind: "direct", title: person.display_name, created_at: new Date().toISOString() } as Conversation;
-          setView("chats"); setActiveConversation(conversation);
-        }} />}
+        {view === "home" && <HomeDashboard profile={profile} professionals={people.filter((person) => person.role === "psychologist")} onlineIds={onlineIds} onNavigate={setView} onOpenProfessional={openPerson} />}
+        {view === "chats" && <Messages profile={profile} conversations={conversations} people={people} onlineIds={onlineIds} loading={loading} active={activeConversation} setActive={setActiveConversation} refresh={refresh} onNotice={onNotice} onOpenPerson={openPerson} />}
+        {view === "people" && <Community people={people} onlineIds={onlineIds} onOpen={openPerson} />}
         {view === "checkin" && <CheckIn profile={profile} />}
         {view === "journal" && <Journal profile={profile} />}
         {view === "settings" && <SettingsPage profile={profile} session={session} />}
@@ -551,9 +581,229 @@ function Workspace({
   );
 }
 
+type DashboardCheckin = { score: number; created_at: string };
+
+function HomeDashboard({ profile, professionals, onlineIds, onNavigate, onOpenProfessional }: {
+  profile: Profile;
+  professionals: Profile[];
+  onlineIds: Set<string>;
+  onNavigate: (view: View) => void;
+  onOpenProfessional: (person: Profile) => void;
+}) {
+  const [checkins, setCheckins] = useState<DashboardCheckin[]>([]);
+  const [journalCount, setJournalCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+    let active = true;
+    let refreshTimeout = 0;
+    const refresh = async () => {
+      try {
+        const [checkinResult, journalResult] = await Promise.all([
+          client.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(120),
+          client.from("diary_entries").select("id", { count: "exact", head: true }).eq("user_id", profile.id),
+        ]);
+        if (checkinResult.error) throw checkinResult.error;
+        if (journalResult.error) throw journalResult.error;
+        if (!active) return;
+        setCheckins((checkinResult.data ?? []) as DashboardCheckin[]);
+        setJournalCount(journalResult.count ?? 0);
+        setError("");
+      } catch (reason) {
+        if (active) setError(`Your overview couldn't be refreshed: ${getErrorMessage(reason)}`);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimeout);
+      refreshTimeout = window.setTimeout(() => { if (active) void refresh(); }, 180);
+    };
+    void refresh();
+    const channel = client.channel(`home-overview-${profile.id}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "mood_checkins", filter: `user_id=eq.${profile.id}`,
+      }, scheduleRefresh)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "diary_entries", filter: `user_id=eq.${profile.id}`,
+      }, scheduleRefresh)
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setError("Live overview updates are temporarily unavailable; this view will keep checking.");
+        }
+      });
+    const fallbackTimer = window.setInterval(() => { if (active) void refresh(); }, 45000);
+    return () => {
+      active = false;
+      window.clearTimeout(refreshTimeout);
+      window.clearInterval(fallbackTimer);
+      void client.removeChannel(channel);
+    };
+  }, [profile.id]);
+
+  const today = new Date();
+  const todayKey = dateKey(today);
+  const series = useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - 6);
+    const byDay = new Map<string, number>();
+    for (const entry of checkins) {
+      const key = dateKey(new Date(entry.created_at));
+      if (!byDay.has(key)) byDay.set(key, entry.score);
+    }
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(start.getDate() + index);
+      return {
+        key: dateKey(date),
+        label: new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date),
+        score: byDay.get(dateKey(date)) ?? null,
+      };
+    });
+  }, [checkins]);
+  const recentStart = new Date();
+  recentStart.setHours(0, 0, 0, 0);
+  recentStart.setDate(recentStart.getDate() - 6);
+  const checkinsThisWeek = checkins.filter((entry) => new Date(entry.created_at) >= recentStart).length;
+  const todayCheckin = checkins.find((entry) => dateKey(new Date(entry.created_at)) === todayKey);
+  const todayMood = todayCheckin ? moodOptions.find((mood) => mood.score === todayCheckin.score) : null;
+  const streak = calculateCheckinStreak(checkins);
+  const points = series.flatMap((day, index) => day.score === null ? [] : [{
+    x: 48 + index * (544 / 6),
+    y: 24 + (5 - day.score) * 34,
+    ...day,
+  }]);
+  const linePath = points.map((point, index) => `${index ? "L" : "M"} ${point.x} ${point.y}`).join(" ");
+  const areaPath = points.length > 1
+    ? `${linePath} L ${points[points.length - 1].x} 160 L ${points[0].x} 160 Z`
+    : "";
+  const firstName = profile.display_name.trim().split(/\s+/)[0] || "there";
+  const hour = today.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+
+  return (
+    <section className="content-page home-page">
+      <header className="home-heading">
+        <div>
+          <span className="eyebrow"><Sparkles size={12} /> YOUR SPACE, AT YOUR PACE</span>
+          <h1>{greeting}, {firstName}<span className="heading-period">.</span></h1>
+          <p>A gentle look at your week. Your check-ins are for you—not a grade.</p>
+        </div>
+        <div className="home-date"><CalendarDays size={15} />{new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(today)}</div>
+      </header>
+
+      <section className="home-hero">
+        <div className="home-hero-copy">
+          <span className="home-hero-kicker"><span /> A LITTLE CARE, EVERY DAY</span>
+          <h2>{todayMood ? `You checked in as ${todayMood.label.toLowerCase()} today.` : "Make a little room for how today feels."}</h2>
+          <p>{todayMood ? "Thanks for taking a moment for yourself. You can revisit your check-in whenever you need." : "A quick, private check-in can help you notice what you need—no pressure to have the perfect words."}</p>
+          <button className="home-hero-button" onClick={() => onNavigate("checkin")}>
+            {todayMood ? "View today's check-in" : "Check in today"} <ArrowRight size={15} />
+          </button>
+        </div>
+        <div className="home-hero-art" aria-hidden="true">
+          <span className="home-orbit home-orbit-one" />
+          <span className="home-orbit home-orbit-two" />
+          <div className="home-heart-mark"><Heart size={30} /></div>
+          <span className="home-art-dot home-art-dot-one" />
+          <span className="home-art-dot home-art-dot-two" />
+        </div>
+      </section>
+
+      <div className="home-stats">
+        <article className="home-stat-card">
+          <span className="home-stat-icon"><CalendarDays size={16} /></span>
+          <div><small>CHECK-INS · LAST 7 DAYS</small><strong>{loading ? "—" : `${checkinsThisWeek} / 7`}</strong><span>little moments for you</span></div>
+        </article>
+        <article className="home-stat-card">
+          <span className="home-stat-icon home-stat-icon-journal"><BookHeart size={16} /></span>
+          <div><small>PRIVATE JOURNAL</small><strong>{loading ? "—" : journalCount}</strong><span>{journalCount === 1 ? "reflection saved" : "reflections saved"}</span></div>
+        </article>
+        <article className="home-stat-card">
+          <span className="home-stat-icon home-stat-icon-streak"><Flame size={16} /></span>
+          <div><small>CHECK-IN STREAK</small><strong>{loading ? "—" : streak}</strong><span>{streak === 1 ? "day in a row" : "days in a row"}</span></div>
+        </article>
+      </div>
+
+      <section className="home-professionals">
+        <div className="home-professionals-heading">
+          <div><span className="eyebrow">VERIFIED PROFESSIONAL SUPPORT</span><h2>Psychologists</h2><p>Connect privately with a verified GWIZA psychologist.</p></div>
+          <button className="home-text-action" onClick={() => onNavigate("people")}>View community <ArrowRight size={13} /></button>
+        </div>
+        {professionals.length ? (
+          <div className="home-professional-list">
+            {professionals.slice(0, 6).map((person) => {
+              const online = onlineIds.has(person.id);
+              return <button className="home-professional-card" key={person.id} onClick={() => onOpenProfessional(person)} aria-label={`Start a chat with verified psychologist ${person.display_name}`}>
+                <span className="home-professional-avatar">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<i className={online ? "is-online" : ""} /></span>
+                <b>{person.display_name}</b>
+                <small>{person.school || "Verified psychologist"}</small>
+                <span className={`home-professional-status ${online ? "is-online" : ""}`}>{online ? "Online now" : "Verified psychologist"}</span>
+              </button>;
+            })}
+          </div>
+        ) : <div className="home-professionals-empty">Verified psychologists will appear here when they join GWIZA.</div>}
+      </section>
+
+      <div className="home-overview-grid">
+        <section className="home-trend-card">
+          <div className="home-card-heading">
+            <div><span className="eyebrow">YOUR LAST 7 DAYS</span><h2><Activity size={17} /> Your check-in rhythm</h2></div>
+            <button className="home-text-action" onClick={() => onNavigate("checkin")}>Check in <ArrowRight size={13} /></button>
+          </div>
+          {loading ? <div className="home-chart-empty">Loading your private check-ins…</div> : points.length ? (
+            <svg className="home-chart" viewBox="0 0 640 210" role="img" aria-label="Your self-reported mood check-ins over the last seven days, on a scale from one to five">
+              <defs><linearGradient id="home-chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--blue)" stopOpacity=".2" /><stop offset="100%" stopColor="var(--blue)" stopOpacity="0" /></linearGradient></defs>
+              {[1, 2, 3, 4, 5].map((score) => {
+                const y = 24 + (5 - score) * 34;
+                return <g key={score}><line x1="48" x2="592" y1={y} y2={y} stroke="var(--line)" strokeDasharray={score === 3 ? undefined : "3 5"} /><text x="20" y={y + 3} fill="var(--muted-2)" fontSize="9">{score}</text></g>;
+              })}
+              {areaPath && <path d={areaPath} fill="url(#home-chart-fill)" />}
+              {linePath && <path d={linePath} fill="none" stroke="var(--blue)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
+              {points.map((point) => <circle key={point.key} cx={point.x} cy={point.y} r="5" fill="var(--surface)" stroke="var(--blue)" strokeWidth="3"><title>{`${point.label}: ${point.score} of 5`}</title></circle>)}
+              {series.map((day, index) => <text key={day.key} x={48 + index * (544 / 6)} y="194" textAnchor="middle" fill="var(--muted)" fontSize="9">{day.label}</text>)}
+            </svg>
+          ) : (
+            <div className="home-chart-empty">
+              <span className="home-empty-mark"><Activity size={18} /></span>
+              <b>{checkins.length ? "No check-ins in the last seven days." : "Your rhythm starts with one check-in."}</b>
+              <span>{checkins.length ? "Your earlier check-ins remain in your personal history." : "Your own check-ins will appear here. Nothing is filled in for you."}</span>
+              <button className="soft-button" onClick={() => onNavigate("checkin")}>Start a check-in <ArrowRight size={13} /></button>
+            </div>
+          )}
+          <div className="home-chart-foot"><span>1 = heavy</span><span>5 = good</span><span>Only your check-ins are shown · not a diagnosis</span></div>
+        </section>
+        <aside className="home-prompt-card">
+          <span className="home-prompt-icon"><Sparkles size={17} /></span>
+          <span className="eyebrow">A GENTLE REMINDER</span>
+          <h3>Small steps still count.</h3>
+          <p>You don't have to solve everything today. Write a thought, send a hello, or simply take a breath.</p>
+          <div className="home-prompt-rule" />
+          <button className="home-text-action" onClick={() => onNavigate("journal")}>Write a private reflection <ArrowRight size={13} /></button>
+        </aside>
+      </div>
+
+      <section className="home-actions-section">
+        <div className="home-section-title"><div><span className="eyebrow">WHEN YOU'RE READY</span><h2>Choose your next step</h2></div></div>
+        <div className="home-actions">
+          <button className="home-action-card" onClick={() => onNavigate("journal")}><span className="home-action-icon"><BookHeart size={17} /></span><span><b>Write it out</b><small>Your journal is private to you.</small></span><ArrowRight size={14} /></button>
+          <button className="home-action-card" onClick={() => onNavigate("chats")}><span className="home-action-icon home-action-chat"><MessageCircle size={17} /></span><span><b>Find a listening ear</b><small>Connect with your community.</small></span><ArrowRight size={14} /></button>
+          <button className="home-action-card" onClick={() => onNavigate("people")}><span className="home-action-icon home-action-people"><Users size={17} /></span><span><b>Meet the community</b><small>Say hello at your own pace.</small></span><ArrowRight size={14} /></button>
+        </div>
+      </section>
+      {error && <p className="home-data-error" role="status">{error}</p>}
+      <p className="home-privacy"><ShieldCheck size={13} /> Your journal and check-ins are private to you. GWIZA offers peer support, not diagnosis or emergency care.</p>
+    </section>
+  );
+}
+
 function Messages({
   profile, conversations, people, loading, active, setActive, refresh, onNotice,
-  onlineIds,
+  onlineIds, onOpenPerson,
 }: {
   profile: Profile;
   conversations: Conversation[];
@@ -564,6 +814,7 @@ function Messages({
   setActive: (conversation: Conversation | null) => void;
   refresh: (showLoading?: boolean) => Promise<void>;
   onNotice: (message: string) => void;
+  onOpenPerson: (person: Profile) => void;
 }) {
   const [search, setSearch] = useState("");
   const [showNewGroup, setShowNewGroup] = useState(false);
@@ -571,6 +822,8 @@ function Messages({
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [deletingConversationId, setDeletingConversationId] = useState("");
   const visible = useMemo(() => conversations.filter((item) => (item.title ?? item.kind).toLowerCase().includes(search.toLowerCase())), [conversations, search]);
+  const psychologists = people.filter((person) => person.role === "psychologist");
+  const communityMembers = people.filter((person) => person.role !== "psychologist");
   useEffect(() => {
     if (!actionConversationId) return;
     const dismissOutside = (event: PointerEvent) => {
@@ -645,19 +898,27 @@ function Messages({
           {!loading && !visible.length && <div className="subtle-empty">{conversations.length ? "No conversations match that search." : "Your anonymous support circle will appear here."}</div>}
         </div>
         <div className="list-divider" />
-        <div className="online-label">PEOPLE YOU CAN CONNECT WITH</div>
+        <div className="online-label">VERIFIED PSYCHOLOGISTS</div>
         <div className="people-mini-list">
-          {people.slice(0, 8).map((person) => (
-            <button className="person-row" key={person.id} onClick={async () => {
-              const { data, error } = await supabase!.rpc("open_direct_conversation", { other_user: person.id });
-              if (error) { onNotice(error.message); return; }
-              setActive({ id: data as string, kind: "direct", title: person.display_name, created_at: new Date().toISOString() });
-            }}>
+          {psychologists.slice(0, 4).map((person) => (
+            <button className="person-row" key={person.id} onClick={() => onOpenPerson(person)}>
               <div className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div>
               <span className="person-name">{person.display_name}</span>
-              <span className="person-role">{roleOptions.find((item) => item.value === person.role)?.label}</span>
+              <span className="person-role">{onlineIds.has(person.id) ? "Online now" : "Verified psychologist"}</span>
             </button>
           ))}
+          {!psychologists.length && <div className="subtle-empty">No verified psychologists are listed yet.</div>}
+        </div>
+        <div className="online-label">COMMUNITY MEMBERS</div>
+        <div className="people-mini-list">
+          {communityMembers.slice(0, 4).map((person) => (
+            <button className="person-row" key={person.id} onClick={() => onOpenPerson(person)}>
+              <div className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div>
+              <span className="person-name">{person.display_name}</span>
+              <span className="person-role">{onlineIds.has(person.id) ? "Online now" : "Community member"}</span>
+            </button>
+          ))}
+          {!communityMembers.length && <div className="subtle-empty">No community members are listed yet.</div>}
         </div>
         <p className="peer-note">Peer support helps us listen to each other. Psychologists can offer professional care.</p>
       </section>
@@ -1079,7 +1340,32 @@ function NewGroup({ people, profile, onClose, onCreated, onNotice }: { people: P
 function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds: Set<string>; onOpen: (person: Profile) => void }) {
   const [query, setQuery] = useState("");
   const filtered = people.filter((person) => `${person.display_name} ${person.role} ${person.school ?? ""}`.toLowerCase().includes(query.toLowerCase()));
-  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A COMMUNITY THAT LISTENS</span><h1>People<span className="heading-period">.</span></h1><p>Connect at your pace. A kind hello can be enough.</p></div><div className="page-heading-art"><Users size={24} /></div></div><div className="list-search community-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search community" /></div><div className="community-grid">{filtered.map((person) => <article className="community-card" key={person.id}><div className="community-card-top"><div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div><span className="community-card-tag">{person.role === "psychologist" ? <><ShieldCheck size={12} /> Psychologist</> : <><span className={`online-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /> {onlineIds.has(person.id) ? "Online" : "Community"}</>}</span></div><h3>{person.display_name}</h3><span className="person-school">{person.school || "GWIZA community"}</span><button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> Say hello</button></article>)}{filtered.length === 0 && <div className="subtle-empty">No one matched that search yet.</div>}</div><div className="wellbeing-callout"><Heart size={16} /><span>Kindness and listening go a long way. You are in charge of what you share.</span></div></section>;
+  const psychologists = filtered.filter((person) => person.role === "psychologist");
+  const members = filtered.filter((person) => person.role !== "psychologist");
+  const personCard = (person: Profile, professional: boolean) => {
+    const online = onlineIds.has(person.id);
+    return <article className={`community-card ${professional ? "professional-community-card" : ""}`} key={person.id}>
+      <div className="community-card-top">
+        <div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${online ? "" : "offline-dot"}`} /></div>
+        <span className="community-card-tag">{professional ? <><ShieldCheck size={12} /> Verified psychologist</> : <><span className={`online-dot ${online ? "" : "offline-dot"}`} /> {online ? "Online" : "Community member"}</>}</span>
+      </div>
+      <h3>{person.display_name}</h3><span className="person-school">{person.school || (professional ? "Verified GWIZA professional" : "GWIZA community")}</span>
+      <button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> {professional ? "Connect privately" : "Say hello"}</button>
+    </article>;
+  };
+  return <section className="content-page">
+    <div className="page-heading"><div><span className="eyebrow">A COMMUNITY THAT LISTENS</span><h1>People<span className="heading-period">.</span></h1><p>Connect at your pace. A kind hello can be enough.</p></div><div className="page-heading-art"><Users size={24} /></div></div>
+    <div className="list-search community-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search community" /></div>
+    <section className="community-directory-section">
+      <div className="community-directory-heading"><div><span className="eyebrow">PROFESSIONAL SUPPORT</span><h2>Verified psychologists</h2><p>These professionals are listed separately from peer community members.</p></div><span>{psychologists.length}</span></div>
+      <div className="community-grid">{psychologists.map((person) => personCard(person, true))}{!psychologists.length && <div className="subtle-empty">{query ? "No verified psychologist matched that search." : "No verified psychologists are currently listed."}</div>}</div>
+    </section>
+    <section className="community-directory-section community-peer-section">
+      <div className="community-directory-heading"><div><span className="eyebrow">PEER COMMUNITY</span><h2>Community members</h2><p>Connect with students, teachers, parents, and other members.</p></div><span>{members.length}</span></div>
+      <div className="community-grid">{members.map((person) => personCard(person, false))}{!members.length && <div className="subtle-empty">{query ? "No community members matched that search." : "No community members are listed yet."}</div>}</div>
+    </section>
+    <div className="wellbeing-callout"><Heart size={16} /><span>Kindness and listening go a long way. You are in charge of what you share.</span></div>
+  </section>;
 }
 
 const moodOptions = [
