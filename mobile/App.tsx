@@ -281,6 +281,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   const paneOpacity = useRef(new Animated.Value(0)).current;
   const paneOffset = useRef(new Animated.Value(7)).current;
   const messageScroll = useRef<ScrollViewInstance | null>(null);
+  const shouldStickToBottom = useRef(true);
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   const draftKey = active ? `gwiza-chat-draft-${profile.id}-${active.id}` : null;
   const [draftReadyKey, setDraftReadyKey] = useState("");
@@ -546,7 +547,20 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous · share at your pace" : "A private, supportive space"}</Text></View></View>
       {active.kind === "anonymous" && <Text style={styles.anonBanner}>🔒 Your name is hidden from other circle members.</Text>}
-      <ScrollView ref={messageScroll} style={styles.chatScroll} contentContainerStyle={styles.chatContent} keyboardShouldPersistTaps="handled" onContentSizeChange={() => messageScroll.current?.scrollToEnd({ animated: true })}>
+      <ScrollView
+        ref={messageScroll}
+        style={styles.chatScroll}
+        contentContainerStyle={styles.chatContent}
+        keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={16}
+        onScroll={({ nativeEvent }) => {
+          const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+          shouldStickToBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 72;
+        }}
+        onContentSizeChange={() => {
+          if (shouldStickToBottom.current) messageScroll.current?.scrollToEnd({ animated: true });
+        }}
+      >
         {messages.length === 0 && <Text style={styles.emptyHint}>Start with one small thought, or just listen.</Text>}
         {messages.map((message) => {
           const mine = myMessageIds.has(message.id);
