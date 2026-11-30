@@ -53,6 +53,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [screen, setScreen] = useState<Screen>("messages");
+  const [homeVersion, setHomeVersion] = useState(0);
   const [dark, setDark] = useState(false);
   const [error, setError] = useState("");
 
@@ -110,12 +111,14 @@ export default function App() {
           <>
             <View style={styles.topBar}>
               <View style={styles.brandIcon}><Image source={require("./assets/gwiza-logo.png")} style={styles.brandIconImage} resizeMode="contain" /></View>
-              <View style={styles.topTitle}><Text style={styles.brand}>GWIZA APP</Text><Text style={styles.topSubtitle}>A space to share</Text></View>
+              <Pressable style={styles.topTitle} onPress={() => { setScreen("messages"); setHomeVersion((version) => version + 1); }} accessibilityRole="button" accessibilityLabel="Return to messages">
+                <Text style={styles.brand}>GWIZA APP</Text><Text style={styles.topSubtitle}>A space to share</Text>
+              </Pressable>
               <Pressable style={styles.themeButton} onPress={toggleTheme}><Text style={styles.themeGlyph}>{dark ? "☀" : "☾"}</Text></Pressable>
             </View>
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
             <View style={styles.screen}>
-              {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
+              {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onError={setError} />}
               {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
               {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
               {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
@@ -220,7 +223,7 @@ function Field({ label, styles, ...props }: { label: string; styles: ReturnType<
   return <View style={styles.field}>{label ? <Text style={styles.label}>{label}</Text> : null}<TextInput {...props} style={styles.input} placeholderTextColor={colorsMuted} autoCapitalize={props.autoCapitalize ?? "sentences"} /></View>;
 }
 
-function MobileMessages({ backend: client, profile, styles, colors, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; onError: (message: string) => void }) {
+function MobileMessages({ backend: client, profile, styles, colors, homeVersion, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; homeVersion: number; onError: (message: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [people, setPeople] = useState<{ id: string; display_name: string; role: string }[]>([]);
   const [active, setActive] = useState<Chat | null>(null);
@@ -242,6 +245,39 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
   const [groupName, setGroupName] = useState("");
   const [groupPeople, setGroupPeople] = useState<string[]>([]);
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
+  const draftKey = active ? `gwiza-chat-draft-${profile.id}-${active.id}` : null;
+  const [draftReadyKey, setDraftReadyKey] = useState("");
+  useEffect(() => {
+    let activeRequest = true;
+    setDraftReadyKey("");
+    if (!draftKey) {
+      setDraft("");
+      return () => { activeRequest = false; };
+    }
+    void SecureStore.getItemAsync(draftKey).then((saved) => {
+      if (activeRequest) {
+        setDraft(saved ?? "");
+        setDraftReadyKey(draftKey);
+      }
+    }).catch((reason: unknown) => {
+      if (activeRequest) {
+        onError(reason instanceof Error ? reason.message : "Could not restore your message draft.");
+        setDraftReadyKey(draftKey);
+      }
+    });
+    return () => { activeRequest = false; };
+  }, [draftKey, onError]);
+  useEffect(() => {
+    if (!draftKey || draftReadyKey !== draftKey) return;
+    const operation = draft ? SecureStore.setItemAsync(draftKey, draft) : SecureStore.deleteItemAsync(draftKey);
+    void operation.catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Could not save your message draft."));
+  }, [draft, draftKey, draftReadyKey, onError]);
+  useEffect(() => {
+    setActive(null);
+    setActionMessageId("");
+    setReactionPickerId("");
+    setShowEmojiPicker(false);
+  }, [homeVersion]);
   async function load() {
     setRefreshing(true);
     const { data: memberData, error: memberError } = await client.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
@@ -343,7 +379,7 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
     setBusy(false);
   }
   async function send() {
-    if (!active || !draft.trim() || busy) return;
+    if (!active || !draftReadyKey || draftReadyKey !== draftKey || !draft.trim() || busy) return;
     setBusy(true);
     const { data, error } = await client.from("messages").insert({
       conversation_id: active.id, sender_id: profile.id, body: draft.trim(), reply_to_id: replyTo?.id ?? null,
@@ -363,6 +399,7 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
     if (error) onError(error.message);
     else if (active) await refreshInteractions(active.id);
     setReactionPickerId("");
+    setActionMessageId("");
   }
   async function saveEdit() {
     const body = editDraft.trim();
@@ -405,7 +442,7 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
           return (
             <View key={message.id} style={[styles.messageRow, mine ? styles.messageRowMine : styles.messageRowOther]}>
               <View style={[styles.messageBubble, mine ? styles.myBubble : styles.theirBubble]}>
-                <Pressable onLongPress={() => { setActionMessageId(message.id); setReactionPickerId(""); }} delayLongPress={300}>
+                <Pressable onPress={() => { setActionMessageId(""); setReactionPickerId(""); setShowEmojiPicker(false); }} onLongPress={() => { setActionMessageId(message.id); setReactionPickerId(""); }} delayLongPress={300}>
                   {active.kind === "anonymous" && !mine && message.sender_alias ? <Text style={styles.messageAlias}>{message.sender_alias}</Text> : null}
                   {message.is_forwarded ? <Text style={styles.forwardedText}>↗ Forwarded</Text> : null}
                   {quotedMessage ? <Text style={styles.replyQuote} numberOfLines={2}>↩ {quotedMessage.body}</Text> : null}
@@ -428,8 +465,8 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
         })}
       </ScrollView>
       {replyTo && <View style={styles.replyingBanner}><Text style={styles.replyingText} numberOfLines={1}>Replying to: {replyTo.body}</Text><Pressable onPress={() => setReplyTo(null)}><Text style={styles.cancelReply}>×</Text></Pressable></View>}
-      {showEmojiPicker && <ScrollView horizontal style={styles.composerEmojiPicker} contentContainerStyle={styles.reactionPickerContent} showsHorizontalScrollIndicator={false}>{messageEmojis.map((emoji) => <Pressable key={emoji} style={styles.emojiButton} onPress={() => setDraft((text) => `${text}${emoji}`)}><Text style={styles.emojiText}>{emoji}</Text></Pressable>)}</ScrollView>}
-      <View style={styles.composer}><Pressable style={styles.composerEmojiButton} onPress={() => setShowEmojiPicker(!showEmojiPicker)}><Text style={styles.composerEmojiText}>☺</Text></Pressable><TextInput style={styles.composerInput} value={draft} onChangeText={setDraft} placeholder="Write what feels right…" placeholderTextColor={colors.muted} maxLength={4000} multiline /><Pressable style={styles.sendButton} onPress={() => void send()} disabled={!draft.trim() || busy}><Text style={styles.sendText}>↑</Text></Pressable></View>
+      {showEmojiPicker && <ScrollView horizontal style={styles.composerEmojiPicker} contentContainerStyle={styles.reactionPickerContent} showsHorizontalScrollIndicator={false}>{messageEmojis.map((emoji) => <Pressable key={emoji} style={styles.emojiButton} onPress={() => { setDraft((text) => `${text}${emoji}`); setShowEmojiPicker(false); }}><Text style={styles.emojiText}>{emoji}</Text></Pressable>)}</ScrollView>}
+      <View style={styles.composer}><Pressable style={styles.composerEmojiButton} onPress={() => { setActionMessageId(""); setReactionPickerId(""); setShowEmojiPicker(!showEmojiPicker); }}><Text style={styles.composerEmojiText}>☺</Text></Pressable><TextInput style={styles.composerInput} value={draftReadyKey === draftKey ? draft : ""} onChangeText={setDraft} onFocus={() => { setShowEmojiPicker(false); setActionMessageId(""); setReactionPickerId(""); }} editable={Boolean(draftKey && draftReadyKey === draftKey)} placeholder="Write what feels right…" placeholderTextColor={colors.muted} maxLength={4000} multiline /><Pressable style={styles.sendButton} onPress={() => void send()} disabled={draftReadyKey !== draftKey || !draft.trim() || busy}><Text style={styles.sendText}>↑</Text></Pressable></View>
       <Modal visible={Boolean(editId)} transparent animationType="fade" onRequestClose={() => setEditId("")}>
         <View style={styles.modalBackdrop}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Edit message</Text><TextInput style={[styles.input, styles.editMessageInput]} value={editDraft} onChangeText={setEditDraft} multiline maxLength={4000} autoFocus /><View style={styles.modalActions}><Pressable style={styles.softButton} onPress={() => setEditId("")}><Text style={styles.softButtonText}>Cancel</Text></Pressable><Pressable style={styles.primary} onPress={() => void saveEdit()} disabled={!editDraft.trim()}><Text style={styles.primaryText}>Save edit</Text></Pressable></View></View></View>
       </Modal>
@@ -472,10 +509,13 @@ function MobileMessages({ backend: client, profile, styles, colors, onError }: {
 function MobileCheckin({ backend: client, profile, styles, colors }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette }) {
   const [score, setScore] = useState<number | null>(null);
   const [note, setNote] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [history, setHistory] = useState<{ score: number; created_at: string }[]>([]);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const draftKey = `gwiza-checkin-draft-${profile.id}-${new Date().getFullYear()}-${new Date().getMonth() + 1}-${new Date().getDate()}`;
+  const [draftReadyKey, setDraftReadyKey] = useState("");
   useEffect(() => {
     void client.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14).then(({ data, error }) => {
       if (error) { setMessage(error.message); return; }
@@ -484,55 +524,163 @@ function MobileCheckin({ backend: client, profile, styles, colors }: { backend: 
       setDone(items.some((item) => new Date(item.created_at).toDateString() === new Date().toDateString()));
     });
   }, [profile.id]);
+  useEffect(() => {
+    let active = true;
+    setDraftReadyKey("");
+    void SecureStore.getItemAsync(draftKey).then((saved) => {
+      if (!active || !saved) return;
+      const draft = JSON.parse(saved) as { score?: unknown; note?: unknown; tags?: unknown };
+      if ((draft.score === null || (typeof draft.score === "number" && moods.some((mood) => mood.score === draft.score)))
+        && typeof draft.note === "string" && Array.isArray(draft.tags)) {
+        setScore(typeof draft.score === "number" ? draft.score : null);
+        setNote(draft.note);
+        setTags(draft.tags.filter((tag): tag is string => typeof tag === "string"));
+      } else setMessage("A saved check-in draft couldn't be restored because its format was invalid.");
+    }).catch((reason: unknown) => {
+      if (active) setMessage(reason instanceof Error ? reason.message : "Could not restore your check-in draft.");
+    }).finally(() => {
+      if (active) setDraftReadyKey(draftKey);
+    });
+    return () => { active = false; };
+  }, [draftKey]);
+  useEffect(() => {
+    if (draftReadyKey !== draftKey) return;
+    const operation = done || (!score && !note && !tags.length)
+      ? SecureStore.deleteItemAsync(draftKey)
+      : SecureStore.setItemAsync(draftKey, JSON.stringify({ score, note, tags }));
+    void operation.catch((reason: unknown) => setMessage(reason instanceof Error ? reason.message : "Could not save your check-in draft."));
+  }, [done, draftKey, draftReadyKey, note, score, tags]);
   async function save() {
     if (!score) { setMessage("Choose the feeling closest to today. There is no wrong answer."); return; }
     setBusy(true);
-    const { error } = await client.from("mood_checkins").insert({ user_id: profile.id, score, tags: [], note: note.trim() || null });
-    setBusy(false);
-    if (error) setMessage(error.message);
-    else { setDone(true); setMessage("Your check-in is saved. Thank you for taking a moment for yourself."); setHistory((items) => [{ score, created_at: new Date().toISOString() }, ...items]); }
+    try {
+      const { error } = await client.from("mood_checkins").insert({ user_id: profile.id, score, tags, note: note.trim() || null });
+      if (error) { setMessage(error.message); return; }
+      setDone(true);
+      setMessage("Your check-in is saved. Thank you for taking a moment for yourself.");
+      setHistory((items) => [{ score, created_at: new Date().toISOString() }, ...items]);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "Could not save your check-in.");
+    } finally {
+      setBusy(false);
+    }
   }
+  const supportOptions = ["Rest a little", "Talk to someone", "Get outside", "Ask for school help", "Enjoy a small win", "Take things slowly", "Not sure yet"];
   return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
-    <Text style={styles.eyebrow}>A SMALL MOMENT FOR YOU</Text><Text style={styles.pageTitle}>How's today?</Text><Text style={styles.bodyText}>No grades, no pressure. Just notice how you feel.</Text>
-    <View style={styles.card}><Text style={styles.sectionTitle}>What feels closest?</Text><Text style={styles.smallMuted}>Every feeling is allowed.</Text><View style={styles.moods}>{moods.map((mood) => <Pressable key={mood.score} style={[styles.moodOption, score === mood.score && styles.moodSelected]} onPress={() => setScore(mood.score)}><Text style={styles.moodFace}>{mood.face}</Text><Text style={[styles.moodLabel, score === mood.score && styles.greenText]}>{mood.label}</Text></Pressable>)}</View><Text style={[styles.label, styles.noteCaption]}>A FEW WORDS FOR YOURSELF · OPTIONAL</Text><TextInput style={[styles.input, styles.noteInput]} multiline value={note} onChangeText={setNote} placeholder="You can keep this brief, or skip it." placeholderTextColor={colors.muted} maxLength={1000} /><Pressable style={[styles.primary, (busy || done) && styles.disabled]} onPress={() => void save()} disabled={busy || done}><Text style={styles.primaryText}>{done ? "Checked in for today ✓" : busy ? "Saving…" : "Save my check-in   →"}</Text></Pressable>{message ? <Text style={styles.successText}>{message}</Text> : null}</View>
-    <View style={styles.card}><Text style={styles.sectionLabel}>RECENT CHECK-INS</Text>{history.slice(0, 5).map((item) => <View key={item.created_at} style={styles.historyRow}><Text>{moods.find((mood) => mood.score === item.score)?.face}</Text><Text style={styles.smallMuted}>{new Date(item.created_at).toLocaleDateString()}</Text><Text style={styles.historyMood}>{moods.find((mood) => mood.score === item.score)?.label}</Text></View>)}</View>
+    <Text style={styles.eyebrow}>A SMALL MOMENT FOR YOU</Text><Text style={styles.pageTitle}>Today's weather</Text><Text style={styles.bodyText}>A quick check-in with yourself—no grades, pressure, or wrong answers.</Text>
+    <View style={styles.card}>
+      <Text style={styles.sectionTitle}>If today had a feeling, which fits?</Text><Text style={styles.smallMuted}>Pick the closest one, even if it is complicated.</Text>
+      <View style={styles.moods}>{moods.map((mood) => <Pressable key={mood.score} style={[styles.moodOption, score === mood.score && styles.moodSelected]} onPress={() => setScore(mood.score)} disabled={!draftReadyKey || done} accessibilityRole="button" accessibilityState={{ selected: score === mood.score }}><Text style={styles.moodFace}>{mood.face}</Text><Text style={[styles.moodLabel, score === mood.score && styles.greenText]}>{mood.label}</Text></Pressable>)}</View>
+      {score && <Text style={styles.moodHint}>{moods.find((mood) => mood.score === score)?.label === "Heavy" ? "You don't need to carry a hard moment by yourself." : "Every feeling is allowed to be here."}</Text>}
+      <Text style={[styles.label, styles.noteCaption]}>WHAT COULD MAKE TODAY A LITTLE KINDER?</Text>
+      <View style={styles.supportChips}>{supportOptions.map((option) => <Pressable key={option} style={[styles.supportChip, tags.includes(option) && styles.supportChipActive]} onPress={() => setTags((current) => current.includes(option) ? current.filter((tag) => tag !== option) : [...current, option])} disabled={!draftReadyKey || done}><Text style={[styles.supportChipText, tags.includes(option) && styles.greenText]}>{option}</Text></Pressable>)}</View>
+      {tags.length > 0 && <View style={styles.nextStep}><Text style={styles.promptLabel}>A GENTLE NEXT STEP</Text><Text style={styles.promptText}>If it feels right, you could try: {tags[0].toLowerCase()}.</Text></View>}
+      <Text style={[styles.label, styles.noteCaption]}>ANYTHING TO REMEMBER? · OPTIONAL</Text>
+      <TextInput style={[styles.input, styles.noteInput]} multiline value={note} onChangeText={setNote} editable={Boolean(draftReadyKey === draftKey && !done)} placeholder="A thought, a small win, or nothing at all." placeholderTextColor={colors.muted} maxLength={1000} />
+      <Pressable style={[styles.primary, (busy || done) && styles.disabled]} onPress={() => void save()} disabled={busy || done}><Text style={styles.primaryText}>{done ? "Checked in for today ✓" : busy ? "Saving…" : "Save my check-in   →"}</Text></Pressable>
+      {message ? <Text style={styles.successText}>{message}</Text> : null}
+      {!done && <Text style={styles.draftStatus}>{draftReadyKey === draftKey && (score || tags.length || note) ? "Unfinished answers are saved securely on this device." : "Your unfinished answers stay on this device."}</Text>}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>RECENT CHECK-INS</Text>{history.slice(0, 5).map((item) => <View key={item.created_at}><View style={styles.historyRow}><Text>{moods.find((mood) => mood.score === item.score)?.face}</Text><Text style={styles.smallMuted}>{new Date(item.created_at).toLocaleDateString()}</Text><Text style={styles.historyMood}>{moods.find((mood) => mood.score === item.score)?.label}</Text></View></View>)}</View>
     <Text style={styles.safetyText}>Your note is private to you. If something feels too big to handle alone, reach out to a trusted person.</Text>
   </ScrollView>;
 }
 
 function MobileJournal({ backend: client, profile, styles, colors, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; onError: (message: string) => void }) {
-  const [entries, setEntries] = useState<{ id: string; title: string; content: string; created_at: string }[]>([]);
+  type Entry = { id: string; title: string; content: string; created_at: string };
+  const [entries, setEntries] = useState<Entry[]>([]);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("What helped you feel a little more like yourself?");
+  const [selectedPath, setSelectedPath] = useState("unwind");
   const [busy, setBusy] = useState(false);
-  const prompts = ["What helped you feel a little more like yourself?", "What do you wish someone understood about today?", "What is something small you want to make room for tomorrow?"];
+  const prompts = [
+    { id: "unwind", label: "Unwind", text: "What do you wish someone understood about today?" },
+    { id: "bright", label: "Small bright spot", text: "What helped you feel a little more like yourself?" },
+    { id: "tomorrow", label: "For tomorrow", text: "What is one small thing you want to make room for tomorrow?" },
+  ];
+  const draftKey = `gwiza-journal-draft-${profile.id}-${editing ?? "new"}`;
+  const [draftReadyKey, setDraftReadyKey] = useState("");
   async function load() {
     const { data, error } = await client.from("diary_entries").select("id,title,content,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(30);
     if (error) onError(error.message);
-    else setEntries((data ?? []) as typeof entries);
+    else setEntries((data ?? []) as Entry[]);
   }
   useEffect(() => { void load(); }, [profile.id]);
+  useEffect(() => {
+    let active = true;
+    setDraftReadyKey("");
+    void SecureStore.getItemAsync(draftKey).then((saved) => {
+      if (!active) return;
+      if (saved) {
+        const draft = JSON.parse(saved) as { title?: unknown; content?: unknown };
+        if (typeof draft.title === "string" && typeof draft.content === "string") {
+          setTitle(draft.title);
+          setContent(draft.content);
+        } else onError("A saved journal draft couldn't be restored because its format was invalid.");
+      } else if (editing) {
+        const entry = entries.find((item) => item.id === editing);
+        setTitle(entry?.title ?? "");
+        setContent(entry?.content ?? "");
+      } else {
+        setTitle("");
+        setContent("");
+      }
+      setDraftReadyKey(draftKey);
+    }).catch((reason: unknown) => {
+      if (active) {
+        onError(reason instanceof Error ? reason.message : "Could not restore your journal draft.");
+        setDraftReadyKey(draftKey);
+      }
+    });
+    return () => { active = false; };
+  }, [draftKey, editing, onError]);
+  useEffect(() => {
+    if (draftReadyKey !== draftKey) return;
+    const operation = title || content
+      ? SecureStore.setItemAsync(draftKey, JSON.stringify({ title, content }))
+      : SecureStore.deleteItemAsync(draftKey);
+    void operation.catch((reason: unknown) => onError(reason instanceof Error ? reason.message : "Could not save your journal draft."));
+  }, [content, draftKey, draftReadyKey, onError, title]);
   async function save() {
     if (!content.trim()) { Alert.alert("A little reflection", "Write a few words before saving."); return; }
     setBusy(true);
-    const result = editing
-      ? await client.from("diary_entries").update({ title: title.trim() || "A little reflection", content: content.trim() }).eq("id", editing)
-      : await client.from("diary_entries").insert({ user_id: profile.id, title: title.trim() || "A little reflection", content: content.trim() });
-    if (result.error) onError(result.error.message);
-    else { setTitle(""); setContent(""); setEditing(null); await load(); }
-    setBusy(false);
+    try {
+      const result = editing
+        ? await client.from("diary_entries").update({ title: title.trim() || "A little reflection", content: content.trim() }).eq("id", editing)
+        : await client.from("diary_entries").insert({ user_id: profile.id, title: title.trim() || "A little reflection", content: content.trim() });
+      if (result.error) { onError(result.error.message); return; }
+      const savedDraftKey = draftKey;
+      try { await SecureStore.deleteItemAsync(savedDraftKey); } catch (reason) { onError(reason instanceof Error ? reason.message : "Could not clear the saved journal draft."); }
+      setTitle(""); setContent(""); setEditing(null); await load();
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Could not save your reflection.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function choosePath(id: string) {
+    const path = prompts.find((item) => item.id === id);
+    if (path) { setSelectedPath(path.id); setPrompt(path.text); }
+  }
+  function newReflection() {
+    if (editing) { setEditing(null); setTitle(""); setContent(""); }
+    choosePath(prompts[Math.floor(Math.random() * prompts.length)].id);
   }
   return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
     <Text style={styles.eyebrow}>A PRIVATE PLACE TO UNWIND</Text><Text style={styles.pageTitle}>Your journal</Text><Text style={styles.bodyText}>Write for yourself. Nothing has to be perfect.</Text>
     <View style={styles.card}>
-      <View style={styles.journalHeading}><Text style={styles.sectionTitle}>{editing ? "Your reflection" : "A new page"}</Text><Pressable onPress={() => { setEditing(null); setTitle(""); setContent(""); }}><Text style={styles.linkText}>＋ New</Text></Pressable></View>
-      {!editing && <Pressable style={styles.promptCard} onPress={() => setPrompt(prompts[Math.floor(Math.random() * prompts.length)])}><Text style={styles.promptLabel}>✳  A GENTLE PROMPT</Text><Text style={styles.promptText}>{prompt}</Text><Text style={styles.linkText}>Try another</Text></Pressable>}
-      <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="Give today a name…" placeholderTextColor={colors.muted} maxLength={80} />
-      <TextInput style={[styles.input, styles.journalInput]} value={content} onChangeText={setContent} placeholder="Start anywhere. A moment, a thought, a feeling…" placeholderTextColor={colors.muted} multiline maxLength={10000} textAlignVertical="top" />
-      <Pressable style={[styles.primary, busy && styles.disabled]} onPress={() => void save()} disabled={busy}><Text style={styles.primaryText}>{busy ? "Saving…" : "Save reflection   ✓"}</Text></Pressable>
-      <Text style={styles.privateText}>🔒 Private to your account</Text>
+      <View style={styles.journalHeading}><Text style={styles.sectionTitle}>{editing ? "Your reflection" : "A new page"}</Text><Pressable onPress={newReflection}><Text style={styles.linkText}>＋ New</Text></Pressable></View>
+      {!editing && <>
+        <View style={styles.journalPaths}>{prompts.map((path) => <Pressable key={path.id} style={[styles.journalPath, selectedPath === path.id && styles.journalPathActive]} onPress={() => choosePath(path.id)}><Text style={[styles.journalPathText, selectedPath === path.id && styles.greenText]}>{path.label}</Text></Pressable>)}</View>
+        <View style={styles.promptCard}><Text style={styles.promptLabel}>✳  A GENTLE PROMPT</Text><Text style={styles.promptText}>{prompt}</Text></View>
+      </>}
+      <TextInput style={styles.input} value={title} onChangeText={setTitle} editable={draftReadyKey === draftKey} placeholder="Give today a name…" placeholderTextColor={colors.muted} maxLength={80} />
+      <TextInput style={[styles.input, styles.journalInput]} value={content} onChangeText={setContent} editable={draftReadyKey === draftKey} placeholder="Start anywhere. A moment, a thought, a feeling…" placeholderTextColor={colors.muted} multiline maxLength={10000} textAlignVertical="top" />
+      <Pressable style={[styles.primary, (busy || draftReadyKey !== draftKey) && styles.disabled]} onPress={() => void save()} disabled={busy || draftReadyKey !== draftKey}><Text style={styles.primaryText}>{busy ? "Saving…" : "Save reflection   ✓"}</Text></Pressable>
+      <Text style={styles.privateText}>🔒 Private to your account</Text><Text style={styles.draftStatus}>{draftReadyKey === draftKey && (title || content) ? "Draft saved securely on this device." : "Drafts save on this device as you write."}</Text>
+      <Text style={styles.wordCount}>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length}/10,000</Text>
     </View>
     <Text style={styles.sectionLabel}>PAST REFLECTIONS</Text>
     {entries.map((entry) => <Pressable style={styles.entryRow} key={entry.id} onPress={() => { setEditing(entry.id); setTitle(entry.title); setContent(entry.content); }}><View style={styles.chatRowText}><Text style={styles.chatName}>{entry.title}</Text><Text style={styles.smallMuted} numberOfLines={2}>{entry.content}</Text><Text style={styles.entryDate}>{new Date(entry.created_at).toLocaleDateString()}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
@@ -614,12 +762,12 @@ const night: Palette = { background: "#000000", surface: "#000000", surfaceAlt: 
 const colorsMuted = "#a0aaa3";
 const makeStyles = (c: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.background }, center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: c.background },
-  topBar: { height: 57, flexDirection: "row", alignItems: "center", paddingHorizontal: 16, backgroundColor: c.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+  topBar: { height: 53, flexDirection: "row", alignItems: "center", paddingHorizontal: 13, backgroundColor: c.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
   brandIcon: { width: 31, height: 31, alignItems: "center", justifyContent: "center", borderRadius: 10, overflow: "hidden" }, brandIconImage: { width: 31, height: 31 },
-  topTitle: { marginLeft: 9 }, brand: { color: c.ink, fontSize: 12, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.muted, fontSize: 8 },
+  topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.muted, fontSize: 9 },
   themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
-  screen: { flex: 1 }, bottomBar: { height: 61, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
-  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 21, lineHeight: 23 }, tabLabel: { color: c.muted, fontSize: 9 }, tabActive: { color: c.green, fontWeight: "700" },
+  screen: { flex: 1 }, bottomBar: { height: 57, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 10 }, tabActive: { color: c.green, fontWeight: "700" },
   authWrap: { flex: 1, backgroundColor: c.background }, authScroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 22, paddingVertical: 24 },
   authLogo: { width: 42, height: 42, alignItems: "center", justifyContent: "center", marginBottom: 17, borderRadius: 14, overflow: "hidden" }, authLogoImage: { width: 42, height: 42 },
   authEyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.5 }, authTitle: { marginTop: 14, color: c.ink, fontSize: 32, lineHeight: 38, fontWeight: "600", letterSpacing: -1.3 },
@@ -631,12 +779,12 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   roleRow: { gap: 6, paddingBottom: 11 }, roleChip: { paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: c.line }, roleSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, roleText: { color: c.muted, fontSize: 9 }, roleTextActive: { color: c.greenDark, fontWeight: "700" },
   primary: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 7, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.green }, primaryText: { color: "#fff", fontSize: 11, fontWeight: "700" }, disabled: { opacity: .6 },
   safetyText: { marginTop: 15, color: c.muted2, fontSize: 9, lineHeight: 15 }, errorBanner: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.surfaceAlt }, errorText: { color: c.danger, fontSize: 10, lineHeight: 15 },
-  page: { flex: 1, backgroundColor: c.background }, pageContent: { padding: 16, paddingBottom: 24 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
-  eyebrow: { color: c.greenDark, fontSize: 8, fontWeight: "800", letterSpacing: 1.1 }, pageTitle: { marginTop: 6, color: c.ink, fontSize: 26, fontWeight: "700", letterSpacing: -.8 }, sectionTitle: { color: c.ink, fontSize: 14, fontWeight: "700" }, bodyText: { marginTop: 5, marginBottom: 12, color: c.muted, fontSize: 11, lineHeight: 17 },
-  smallMuted: { color: c.muted, fontSize: 9 }, sectionLabel: { marginTop: 14, marginBottom: 7, color: c.muted, fontSize: 8, fontWeight: "800", letterSpacing: .9 }, smallAction: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 7, backgroundColor: c.greenSoft }, smallActionText: { color: c.greenDark, fontSize: 10, fontWeight: "700" },
-  refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 59, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
-  chatAvatar: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: c.greenSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.greenDark, fontSize: 12, fontWeight: "700" },
-  chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 11, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
+  page: { flex: 1, backgroundColor: c.background }, pageContent: { padding: 13, paddingBottom: 20 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  eyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.1 }, pageTitle: { marginTop: 6, color: c.ink, fontSize: 28, fontWeight: "700", letterSpacing: -.8 }, sectionTitle: { color: c.ink, fontSize: 15, fontWeight: "700" }, bodyText: { marginTop: 5, marginBottom: 10, color: c.muted, fontSize: 12, lineHeight: 18 },
+  smallMuted: { color: c.muted, fontSize: 10 }, sectionLabel: { marginTop: 12, marginBottom: 7, color: c.muted, fontSize: 9, fontWeight: "800", letterSpacing: .9 }, smallAction: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: c.greenSoft }, smallActionText: { color: c.greenDark, fontSize: 11, fontWeight: "700" },
+  refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 55, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+  chatAvatar: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: c.greenSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.greenDark, fontSize: 13, fontWeight: "700" },
+  chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 12, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
   personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
   mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
   backButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center" }, backText: { color: c.greenDark, fontSize: 30, lineHeight: 32 }, chatTopText: { gap: 3 }, anonBanner: { paddingHorizontal: 12, paddingVertical: 9, color: c.greenDark, backgroundColor: c.greenSoft, fontSize: 9 },
@@ -652,10 +800,13 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   composer: { flexDirection: "row", alignItems: "flex-end", gap: 7, padding: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
   composerInput: { flex: 1, maxHeight: 100, minHeight: 39, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 20, backgroundColor: c.surfaceAlt, color: c.ink, fontSize: 11 }, composerEmojiButton: { width: 34, height: 37, alignItems: "center", justifyContent: "center" }, composerEmojiText: { color: c.greenDark, fontSize: 22 }, composerEmojiPicker: { maxHeight: 42, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surfaceAlt },
   editMessageInput: { minHeight: 95, marginTop: 12, textAlignVertical: "top" }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.green }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
-  card: { marginTop: 13, padding: 14, borderRadius: 11, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, moods: { flexDirection: "row", gap: 5, marginTop: 14, marginBottom: 10 }, moodOption: { flex: 1, minHeight: 64, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 20 }, moodLabel: { color: c.muted, fontSize: 8 },
-  noteCaption: { marginTop: 10 }, noteInput: { minHeight: 76, textAlignVertical: "top" }, successText: { marginTop: 8, color: c.greenDark, fontSize: 10, lineHeight: 16 }, historyRow: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, historyMood: { marginLeft: "auto", color: c.ink, fontSize: 9 },
-  journalHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, linkText: { color: c.greenDark, fontSize: 9, fontWeight: "700" }, promptCard: { marginTop: 12, marginBottom: 12, padding: 11, borderRadius: 8, backgroundColor: c.greenSoft }, promptLabel: { color: c.greenDark, fontSize: 8, fontWeight: "700" }, promptText: { marginTop: 6, marginBottom: 6, color: c.ink, fontSize: 10, lineHeight: 16 },
-  journalInput: { minHeight: 140, marginTop: 9, textAlignVertical: "top" }, privateText: { marginTop: 10, color: c.muted, fontSize: 9 }, entryRow: { flexDirection: "row", alignItems: "center", minHeight: 65, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, entryDate: { marginTop: 4, color: c.muted2, fontSize: 8 },
+  card: { marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, moods: { flexDirection: "row", gap: 5, marginTop: 12, marginBottom: 9 }, moodOption: { flex: 1, minHeight: 60, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 21 }, moodLabel: { color: c.muted, fontSize: 9 },
+  moodHint: { marginTop: 3, color: c.greenDark, fontSize: 10, lineHeight: 15 }, supportChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, supportChip: { minHeight: 32, alignItems: "center", justifyContent: "center", paddingHorizontal: 9, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, supportChipActive: { borderColor: c.green, backgroundColor: c.greenSoft }, supportChipText: { color: c.muted, fontSize: 10 },
+  nextStep: { marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: c.greenSoft }, draftStatus: { marginTop: 8, color: c.muted2, fontSize: 9, lineHeight: 14 },
+  noteCaption: { marginTop: 11 }, noteInput: { minHeight: 72, textAlignVertical: "top" }, successText: { marginTop: 8, color: c.greenDark, fontSize: 11, lineHeight: 16 }, historyRow: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, historyMood: { marginLeft: "auto", color: c.ink, fontSize: 10 },
+  journalHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, linkText: { color: c.greenDark, fontSize: 10, fontWeight: "700" }, promptCard: { marginTop: 9, marginBottom: 10, padding: 10, borderRadius: 8, backgroundColor: c.greenSoft }, promptLabel: { color: c.greenDark, fontSize: 9, fontWeight: "700" }, promptText: { marginTop: 6, marginBottom: 6, color: c.ink, fontSize: 11, lineHeight: 17 },
+  journalPaths: { flexDirection: "row", flexWrap: "wrap", gap: 5, marginTop: 11 }, journalPath: { minHeight: 32, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, journalPathActive: { borderColor: c.green, backgroundColor: c.greenSoft }, journalPathText: { color: c.muted, fontSize: 9, fontWeight: "600" },
+  journalInput: { minHeight: 130, marginTop: 8, textAlignVertical: "top" }, privateText: { marginTop: 9, color: c.muted, fontSize: 10 }, wordCount: { marginTop: 5, color: c.muted2, fontSize: 9 }, entryRow: { flexDirection: "row", alignItems: "center", minHeight: 60, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, entryDate: { marginTop: 4, color: c.muted2, fontSize: 9 },
   profileAvatar: { width: 53, height: 53, alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 9, borderRadius: 27, backgroundColor: c.greenSoft }, profilePhoto: { width: 53, height: 53 }, profileInitial: { color: c.greenDark, fontSize: 20, fontWeight: "700" }, nameHeading: { marginTop: 8 }, fieldGap: { marginTop: 15 }, readOnly: { color: c.muted }, softButton: { minHeight: 38, alignItems: "center", justifyContent: "center", marginTop: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line }, softButtonText: { color: c.ink, fontSize: 10, fontWeight: "600" }, signOutButton: { minHeight: 40, alignItems: "center", justifyContent: "center", marginTop: 13, borderRadius: 8, borderWidth: 1, borderColor: c.line }, signOutText: { color: c.danger, fontSize: 10, fontWeight: "700" },
   modalBackdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 18, backgroundColor: "rgba(0,0,0,0.42)" }, modalCard: { width: "100%", maxHeight: "85%", padding: 16, borderRadius: 13, backgroundColor: c.surface }, memberList: { maxHeight: 220, marginTop: 4 }, memberOption: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 39, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, memberCheck: { width: 17, height: 17, borderWidth: 1, borderColor: c.line, borderRadius: 4, color: c.green, textAlign: "center", fontSize: 12 }, memberCheckOn: { borderColor: c.green, backgroundColor: c.greenSoft }, modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 13 },
 });

@@ -414,11 +414,16 @@ function Workspace({
     <div className="app-shell">
       <header className="mobile-header">
         <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
-        <div className="mobile-brand"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</div>
+        <button className="mobile-brand" onClick={() => { setView("chats"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to messages"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
         <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
       </header>
       <aside className={`sidebar ${mobileNav ? "nav-open" : ""}`}>
-        <div className="sidebar-brand"><img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span><button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button></div>
+        <div className="sidebar-brand">
+          <button className="sidebar-home" onClick={() => { setView("chats"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to messages">
+            <img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span>
+          </button>
+          <button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button>
+        </div>
         <div className="sidebar-community"><span className="community-dot" /> GWIZA COMMUNITY</div>
         <div className="side-nav">
           <span className="nav-caption">YOUR SPACE</span>
@@ -435,6 +440,10 @@ function Workspace({
         <div className="sidebar-lower">
           <div className="sidebar-help"><Heart size={16} /><span><b>Need a moment?</b><small>Your pace is the right pace.</small></span></div>
           <button className="nav-item" onClick={() => { setView("settings"); setActiveConversation(null); }}><Settings size={17} /><span>Profile & settings</span></button>
+          <button className="nav-item theme-nav" onClick={onToggleTheme} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>
+            {dark ? <Sun size={17} /> : <Moon size={17} />}
+            <span>Appearance</span><small>{dark ? "Dark" : "Light"}</small>
+          </button>
           <div className="profile-card">
             <div className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</div>
             <div className="profile-mini"><b>{profile.display_name}</b><small>{roleOptions.find((item) => item.value === profile.role)?.label ?? "Community member"}</small></div>
@@ -545,6 +554,42 @@ function ChatWindow({
   const [busyMessageId, setBusyMessageId] = useState("");
   const [errorText, setErrorText] = useState("");
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
+  const draftKey = `gwiza:chat-draft:${profile.id}:${conversation.id}`;
+  const [draftReadyKey, setDraftReadyKey] = useState("");
+
+  useEffect(() => {
+    setDraftReadyKey("");
+    try {
+      setDraft(sessionStorage.getItem(draftKey) ?? "");
+    } catch (error) {
+      setDraft("");
+      setErrorText(`This tab couldn't restore your message draft: ${getErrorMessage(error)}`);
+    }
+    setDraftReadyKey(draftKey);
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (draftReadyKey !== draftKey) return;
+    try {
+      if (draft) sessionStorage.setItem(draftKey, draft);
+      else sessionStorage.removeItem(draftKey);
+    } catch (error) {
+      setErrorText(`This tab couldn't save your message draft: ${getErrorMessage(error)}`);
+    }
+  }, [draft, draftKey, draftReadyKey]);
+
+  useEffect(() => {
+    if (!emojiPickerId && !menuMessageId && !forwardId) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest(".message-action-panel, .message-emoji-picker, .message-forward-picker, .composer-emoji-picker, .message-more, .composer-emoji")) return;
+      setEmojiPickerId("");
+      setMenuMessageId("");
+      setForwardId("");
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [emojiPickerId, forwardId, menuMessageId]);
 
   useEffect(() => {
     let active = true;
@@ -738,7 +783,10 @@ function ChatWindow({
 
   const title = conversation.kind === "anonymous" ? "The anonymous circle" : conversation.title || "Support conversation";
   const destinations = conversations.filter((item) => item.id !== conversation.id);
-  const addEmoji = (emoji: string) => setDraft((current) => `${current}${emoji}`);
+  const addEmoji = (emoji: string) => {
+    setDraft((current) => `${current}${emoji}`);
+    setEmojiPickerId("");
+  };
   return (
     <section className="chat-window">
       <header className="chat-header">
@@ -867,6 +915,8 @@ function CheckIn({ profile }: { profile: Profile }) {
   const [history, setHistory] = useState<{ score: number; created_at: string }[]>([]);
   const [doneToday, setDoneToday] = useState(false);
   const [streak, setStreak] = useState(0);
+  const draftKey = `gwiza:checkin-draft:${profile.id}:${dateKey(new Date())}`;
+  const [draftReadyKey, setDraftReadyKey] = useState("");
   useEffect(() => {
     void supabase!.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14).then(({ data, error }) => {
       if (error) { setMessage(error.message); return; }
@@ -876,60 +926,149 @@ function CheckIn({ profile }: { profile: Profile }) {
       setStreak(calculateCheckinStreak(entries));
     });
   }, [profile.id]);
+  useEffect(() => {
+    setDraftReadyKey("");
+    try {
+      const saved = sessionStorage.getItem(draftKey);
+      if (saved) {
+        const draft = JSON.parse(saved) as { score?: unknown; tags?: unknown; note?: unknown };
+        if ((draft.score === null || (typeof draft.score === "number" && moodOptions.some((mood) => mood.score === draft.score)))
+          && Array.isArray(draft.tags) && typeof draft.note === "string") {
+          setScore(typeof draft.score === "number" ? draft.score : null);
+          setTags(draft.tags.filter((tag): tag is string => typeof tag === "string"));
+          setNote(draft.note);
+        } else {
+          setMessage("A saved check-in draft couldn't be restored because its format was invalid.");
+        }
+      }
+    } catch (error) {
+      setMessage(`Your check-in draft couldn't be restored: ${getErrorMessage(error)}`);
+    }
+    setDraftReadyKey(draftKey);
+  }, [draftKey]);
+  useEffect(() => {
+    if (draftReadyKey !== draftKey) return;
+    try {
+      if (doneToday || (!score && !tags.length && !note)) sessionStorage.removeItem(draftKey);
+      else sessionStorage.setItem(draftKey, JSON.stringify({ score, tags, note }));
+    } catch (error) {
+      setMessage(`Your check-in draft couldn't be saved: ${getErrorMessage(error)}`);
+    }
+  }, [doneToday, draftKey, draftReadyKey, note, score, tags]);
   async function saveCheckin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!score) { setMessage("Choose the feeling closest to today. There is no wrong answer."); return; }
     setBusy(true);
-    const { error } = await supabase!.from("mood_checkins").insert({ user_id: profile.id, score, tags, note: note.trim() || null });
-    if (error) setMessage(error.message);
-    else {
+    try {
+      const { error } = await supabase!.from("mood_checkins").insert({ user_id: profile.id, score, tags, note: note.trim() || null });
+      if (error) { setMessage(error.message); return; }
       const nextHistory = [{ score, created_at: new Date().toISOString() }, ...history];
       setMessage("Thank you for checking in. You made a little space for yourself today.");
       setDoneToday(true);
       setHistory(nextHistory);
       setStreak(calculateCheckinStreak(nextHistory));
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
-  const tagOptions = ["School", "Friends", "Family", "Sleep", "Worries", "Something good", "Not sure"];
-  return <section className="content-page checkin-page"><div className="page-heading"><div><span className="eyebrow">A SMALL MOMENT FOR YOU</span><h1>How's today?<span className="heading-period">.</span></h1><p>No grades, no pressure. Just a moment to notice how you feel.</p></div><div className="page-heading-art mood-art"><Heart size={24} /></div></div><div className="checkin-layout"><form className="checkin-card" onSubmit={(event) => void saveCheckin(event)}><div className="checkin-card-heading"><span className="eyebrow">TODAY'S CHECK-IN</span><div className="checkin-badges">{streak > 0 && <span className="streak-pill">✦ {streak} day{streak === 1 ? "" : "s"}</span>}{doneToday && <span className="completed-pill"><Check size={12} /> CHECKED IN</span>}</div></div><h2>What feels closest to your mood?</h2><p>You can choose what fits, even if it's complicated.</p><div className="mood-options">{moodOptions.map((mood) => <button key={mood.score} type="button" className={`mood-option ${score === mood.score ? "selected" : ""}`} onClick={() => setScore(mood.score)} aria-pressed={score === mood.score}><span>{mood.face}</span><b>{mood.label}</b></button>)}</div>{score && <div className="mood-hint">{moodOptions.find((item) => item.score === score)?.hint}</div>}<span className="form-caption">WHAT'S ON YOUR MIND? <span>OPTIONAL</span></span><div className="tag-list">{tagOptions.map((tag) => <button key={tag} type="button" className={`tag-chip ${tags.includes(tag) ? "selected" : ""}`} onClick={() => setTags((current) => current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag])}>{tag}</button>)}</div><label className="note-label">A few words for yourself<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="You can keep this brief, or skip it entirely." rows={3} maxLength={1000} /></label><button className="primary-button" type="submit" disabled={busy || doneToday}>{doneToday ? "Your check-in is saved for today" : busy ? "Saving…" : "Save my check-in"} <ArrowRight size={16} /></button>{message && <p className="inline-feedback" role="status">{message}</p>}<small className="private-foot"><ShieldCheck size={13} /> Your note is private to you. You can delete it anytime.</small></form><aside className="checkin-side"><div className="gentle-prompt"><span className="prompt-spark">✳</span><span className="eyebrow">A GENTLE REMINDER</span><h3>Feelings aren't<br />a test to pass.</h3><p>Every feeling is allowed. You can ask someone for support, even when you can't find the right words.</p><div className="prompt-rule" /><span className="prompt-signoff">One small breath at a time.</span></div><div className="recent-checkins"><span className="form-caption">YOUR RECENT CHECK-INS</span>{history.slice(0, 5).map((item, index) => <div className="history-item" key={`${item.created_at}-${index}`}><span className="history-face">{moodOptions.find((option) => option.score === item.score)?.face}</span><span>{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(item.created_at))}</span><span className="history-score">{moodOptions.find((option) => option.score === item.score)?.label}</span></div>)}{!history.length && <p className="history-empty">Your check-ins will appear here.</p>}</div></aside></div><div className="support-reminder"><Heart size={15} /> If something feels too big to handle alone, reach out to a trusted person or a school counsellor.</div></section>;
+  const tagOptions = ["Rest a little", "Talk to someone", "Get outside", "Ask for school help", "Enjoy a small win", "Take things slowly", "Not sure yet"];
+  return <section className="content-page checkin-page"><div className="page-heading"><div><span className="eyebrow">A SMALL MOMENT FOR YOU</span><h1>How's today?<span className="heading-period">.</span></h1><p>No grades, no pressure. Just a moment to notice how you feel.</p></div><div className="page-heading-art mood-art"><Heart size={24} /></div></div><div className="checkin-layout"><form className="checkin-card" onSubmit={(event) => void saveCheckin(event)}><div className="checkin-card-heading"><span className="eyebrow">TODAY'S WEATHER REPORT</span><div className="checkin-badges">{streak > 0 && <span className="streak-pill">✦ {streak} day{streak === 1 ? "" : "s"}</span>}{doneToday && <span className="completed-pill"><Check size={12} /> CHECKED IN</span>}</div></div><h2>If today had a feeling, which fits?</h2><p>A quick weather report for yourself—no score and no wrong answer.</p><div className="mood-options">{moodOptions.map((mood) => <button key={mood.score} type="button" className={`mood-option ${score === mood.score ? "selected" : ""}`} onClick={() => setScore(mood.score)} aria-pressed={score === mood.score}><span>{mood.face}</span><b>{mood.label}</b></button>)}</div>{score && <div className="mood-hint">{moodOptions.find((item) => item.score === score)?.hint}</div>}<span className="form-caption">WHAT COULD MAKE TODAY A LITTLE KINDER? <span>OPTIONAL</span></span><div className="tag-list">{tagOptions.map((tag) => <button key={tag} type="button" className={`tag-chip ${tags.includes(tag) ? "selected" : ""}`} onClick={() => setTags((current) => current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag])}>{tag}</button>)}</div>{tags.length > 0 && <div className="checkin-next-step"><span>A GENTLE NEXT STEP</span><p>If it feels right, you could try: {tags[0].toLowerCase()}.</p></div>}<label className="note-label">Anything you'd like to remember?<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="A thought, a small win, or nothing at all." rows={3} maxLength={1000} /></label><button className="primary-button" type="submit" disabled={busy || doneToday}>{doneToday ? "Your check-in is saved for today" : busy ? "Saving…" : "Save my check-in"} <ArrowRight size={16} /></button>{message && <p className="inline-feedback" role="status">{message}</p>}<small className="private-foot"><ShieldCheck size={13} /> Your note is private to you. You can delete it anytime.</small>{!doneToday && <small className="draft-status">{draftReadyKey === draftKey && (score || tags.length || note) ? "Draft saved on this device for this tab." : "Your unfinished check-in stays in this tab."}</small>}</form><aside className="checkin-side"><div className="gentle-prompt"><span className="prompt-spark">✳</span><span className="eyebrow">A GENTLE REMINDER</span><h3>Feelings aren't<br />a test to pass.</h3><p>Every feeling is allowed. You can ask someone for support, even when you can't find the right words.</p><div className="prompt-rule" /><span className="prompt-signoff">One small breath at a time.</span></div><div className="recent-checkins"><span className="form-caption">YOUR RECENT CHECK-INS</span>{history.slice(0, 5).map((item, index) => <div className="history-item" key={`${item.created_at}-${index}`}><span className="history-face">{moodOptions.find((option) => option.score === item.score)?.face}</span><span>{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(item.created_at))}</span><span className="history-score">{moodOptions.find((option) => option.score === item.score)?.label}</span></div>)}{!history.length && <p className="history-empty">Your check-ins will appear here.</p>}</div></aside></div><div className="support-reminder"><Heart size={15} /> If something feels too big to handle alone, reach out to a trusted person or a school counsellor.</div></section>;
 }
 
 function Journal({ profile }: { profile: Profile }) {
   type Entry = { id: string; title: string; content: string; mood: string | null; created_at: string };
+  const prompts = [
+    { id: "unwind", label: "Unpack", text: "What do you wish someone understood about today?" },
+    { id: "bright", label: "Small bright spot", text: "What helped you feel a little more like yourself?" },
+    { id: "tomorrow", label: "For tomorrow", text: "What is one small thing you want to make room for tomorrow?" },
+  ];
   const [entries, setEntries] = useState<Entry[]>([]);
   const [selected, setSelected] = useState<Entry | null>(null);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(prompts[0].text);
+  const [selectedPath, setSelectedPath] = useState(prompts[0].id);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const prompts = ["What is one thing you wish someone understood about today?", "What helped you feel a little more like yourself?", "If a friend felt the way you do, what would you tell them?", "What is something small you want to make room for tomorrow?"];
+  const draftKey = `gwiza:journal-draft:${profile.id}:${selected?.id ?? "new"}`;
+  const [draftReadyKey, setDraftReadyKey] = useState("");
   async function load() {
     const { data, error } = await supabase!.from("diary_entries").select("id,title,content,mood,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(40);
     if (error) setMessage(error.message);
     else setEntries((data ?? []) as Entry[]);
   }
   useEffect(() => { void load(); }, [profile.id]);
+  useEffect(() => {
+    setDraftReadyKey("");
+    try {
+      const saved = sessionStorage.getItem(draftKey);
+      if (saved) {
+        const draft = JSON.parse(saved) as { title?: unknown; content?: unknown };
+        if (typeof draft.title === "string" && typeof draft.content === "string") {
+          setTitle(draft.title);
+          setContent(draft.content);
+        } else setMessage("A saved journal draft couldn't be restored because its format was invalid.");
+      } else {
+        setTitle(selected?.title ?? "");
+        setContent(selected?.content ?? "");
+      }
+    } catch (error) {
+      setMessage(`Your journal draft couldn't be restored: ${getErrorMessage(error)}`);
+      setTitle(selected?.title ?? "");
+      setContent(selected?.content ?? "");
+    }
+    setDraftReadyKey(draftKey);
+  }, [draftKey, selected?.id]);
+  useEffect(() => {
+    if (draftReadyKey !== draftKey) return;
+    try {
+      if (title || content) sessionStorage.setItem(draftKey, JSON.stringify({ title, content }));
+      else sessionStorage.removeItem(draftKey);
+    } catch (error) {
+      setMessage(`Your journal draft couldn't be saved: ${getErrorMessage(error)}`);
+    }
+  }, [content, draftKey, draftReadyKey, title]);
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!content.trim()) { setMessage("Write a few words before saving, or keep this as a quiet draft."); return; }
     setBusy(true);
-    const { data, error } = selected
-      ? await supabase!.from("diary_entries").update({ title: title.trim() || "A little reflection", content: content.trim() }).eq("id", selected.id).select("id,title,content,mood,created_at").single()
-      : await supabase!.from("diary_entries").insert({ user_id: profile.id, title: title.trim() || "A little reflection", content: content.trim() }).select("id,title,content,mood,created_at").single();
-    if (error) setMessage(error.message);
-    else { setMessage("Your reflection is saved, just for you."); setSelected(null); setTitle(""); setContent(""); await load(); if (data) setSelected(null); }
-    setBusy(false);
+    try {
+      const { data, error } = selected
+        ? await supabase!.from("diary_entries").update({ title: title.trim() || "A little reflection", content: content.trim() }).eq("id", selected.id).select("id,title,content,mood,created_at").single()
+        : await supabase!.from("diary_entries").insert({ user_id: profile.id, title: title.trim() || "A little reflection", content: content.trim() }).select("id,title,content,mood,created_at").single();
+      if (error) { setMessage(error.message); return; }
+      try {
+        sessionStorage.removeItem(draftKey);
+        setMessage("Your reflection is saved, just for you.");
+      } catch (error) {
+        setMessage(`Your reflection is saved, but its local draft couldn't be cleared: ${getErrorMessage(error)}`);
+      }
+      setSelected(null); setTitle(""); setContent(""); await load();
+      if (data) setSelected(null);
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
-  function newEntry() { setSelected(null); setTitle(""); setContent(""); setPrompt(prompts[Math.floor(Math.random() * prompts.length)]); setMessage(""); }
+  function choosePrompt(id: string) {
+    const choice = prompts.find((item) => item.id === id);
+    if (choice) { setSelectedPath(choice.id); setPrompt(choice.text); }
+  }
+  function newEntry() {
+    if (selected) { setSelected(null); setTitle(""); setContent(""); }
+    choosePrompt(prompts[Math.floor(Math.random() * prompts.length)].id);
+    setMessage("");
+  }
   async function remove(entry: Entry) {
     if (!window.confirm("Delete this private reflection? This cannot be undone.")) return;
     const { error } = await supabase!.from("diary_entries").delete().eq("id", entry.id);
     if (error) setMessage(error.message);
     else { if (selected?.id === entry.id) newEntry(); await load(); }
   }
-  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{prompt && !selected && <div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button onClick={() => setPrompt(prompts[Math.floor(Math.random() * prompts.length)])}>Try another <ArrowRight size={12} /></button></div>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b>{entry.title}</b><small>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => void remove(entry)} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div></section>;
+  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button type="button" className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{!selected && <><div className="journal-paths" aria-label="Choose a reflection style">{prompts.map((choice) => <button type="button" key={choice.id} className={`journal-path ${selectedPath === choice.id ? "selected" : ""}`} onClick={() => choosePrompt(choice.id)}>{choice.label}</button>)}</div><div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button type="button" onClick={() => choosePrompt(prompts[Math.floor(Math.random() * prompts.length)].id)}>Another prompt <ArrowRight size={12} /></button></div></>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div><small className="draft-status">{draftReadyKey === draftKey && (title || content) ? "Draft saved in this browser tab." : "Drafts stay in this tab while you write."}</small></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b>{entry.title}</b><small>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => void remove(entry)} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div></section>;
 }
 
 function SettingsPage({ profile, session }: { profile: Profile; session: Session }) {
