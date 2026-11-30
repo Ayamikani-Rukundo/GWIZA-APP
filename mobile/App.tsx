@@ -29,7 +29,7 @@ type Delivery = { message_id: string; recipient_count: number; read_count: numbe
 type Screen = "home" | "messages" | "checkin" | "journal" | "profile";
 type Mood = { score: number; face: string; label: string };
 
-const config = Constants.expoConfig?.extra as { supabaseUrl?: string; supabaseAnonKey?: string } | undefined;
+const config = Constants.expoConfig?.extra as { supabaseUrl?: string; supabaseAnonKey?: string; apiBaseUrl?: string } | undefined;
 const authStorage = {
   getItem: (key: string) => SecureStore.getItemAsync(key),
   setItem: (key: string, value: string) => SecureStore.setItemAsync(key, value),
@@ -46,7 +46,7 @@ const moods: Mood[] = [
 const roleOptions: { value: Role; label: string }[] = [
   { value: "student", label: "Student" }, { value: "teacher", label: "Teacher" },
   { value: "parent", label: "Parent / guardian" }, { value: "other", label: "Other" },
-  { value: "psychologist", label: "Psychologist (invitation required)" },
+  { value: "psychologist", label: "Psychologist (code required)" },
 ];
 
 export default function App() {
@@ -228,16 +228,28 @@ function AuthScreen({ colors, styles, error, onError, onSignedIn }: {
         if (signInError) throw signInError;
         onSignedIn(data.session);
       } else {
-        if (role === "psychologist" && !invitation.trim()) throw new Error("A psychologist invitation code from the administrator is required.");
+        if (role === "psychologist") {
+          if (!invitation.trim()) throw new Error("Enter the invitation code provided by the GWIZA administrator.");
+          const apiBaseUrl = config?.apiBaseUrl?.replace(/\/+$/, "");
+          if (!apiBaseUrl) throw new Error("Psychologist registration is not configured in this app version.");
+          const response = await fetch(`${apiBaseUrl}/api/psychologist-signup`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: email.trim(), password, displayName: name.trim(), school: school.trim(), inviteCode: invitation.trim() }),
+          });
+          const result = await response.json().catch(() => null) as { error?: string } | null;
+          if (!response.ok) throw new Error(result?.error ?? "Psychologist registration is temporarily unavailable.");
+          const { data, error: signInError } = await backend.auth.signInWithPassword({ email: email.trim(), password });
+          if (signInError) throw new Error(`Your account is verified, but automatic sign-in failed. Please sign in: ${signInError.message}`);
+          if (!data.session) throw new Error("Your account is verified, but automatic sign-in did not start. Please sign in.");
+          onSignedIn(data.session);
+          return;
+        }
         const { data, error: signUpError } = await backend.auth.signUp({
           email: email.trim(), password,
-          options: { data: { display_name: name.trim(), school: school.trim() || null, role: role === "psychologist" ? "other" : role } },
+          options: { data: { display_name: name.trim(), school: school.trim() || null, role } },
         });
         if (signUpError) throw signUpError;
-        if (role === "psychologist" && data.session) {
-          const { error: codeError } = await backend.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
-          if (codeError) throw codeError;
-        }
         if (data.session) onSignedIn(data.session);
         else Alert.alert("Check your email", "Confirm your account, then sign in to GWIZA.");
       }
@@ -1233,7 +1245,6 @@ function MobileProfile({ backend: client, profile, session, styles, colors, onSi
   const [avatarUrl, setAvatarUrl] = useState(profile.avatar_url);
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setPassword] = useState("");
-  const [invitation, setInvitation] = useState("");
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1278,17 +1289,11 @@ function MobileProfile({ backend: client, profile, session, styles, colors, onSi
     } catch (reason) { onError(reason instanceof Error ? reason.message : "Could not upload this profile photo."); }
     setBusy(false);
   }
-  async function redeemInvite() {
-    const { error } = await client.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
-    if (error) onError(error.message);
-    else Alert.alert("Invitation accepted", "Your verified psychologist access is ready. Sign out and back in to refresh your account.");
-  }
   return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
     <Text style={styles.eyebrow}>YOUR ACCOUNT, YOUR CHOICES</Text><Text style={styles.pageTitle}>Profile & settings</Text>
     <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]}>{name}</Text><Text style={styles.smallMuted}>{roleOptions.find((option) => option.value === profile.role)?.label ?? profile.role}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Account security</Text><Text style={styles.smallMuted}>Confirm your current password before changing it.</Text><View style={styles.passwordLabel}><Text style={styles.label}>Current password</Text><Pressable onPress={() => setShowCurrentPassword(!showCurrentPassword)}><Text style={styles.showPassword}>{showCurrentPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={currentPassword} onChangeText={setCurrentPassword} placeholder="Current password" placeholderTextColor={colors.muted} secureTextEntry={!showCurrentPassword} autoComplete="current-password" /><View style={styles.passwordLabel}><Text style={styles.label}>New password</Text><Pressable onPress={() => setShowNewPassword(!showNewPassword)}><Text style={styles.showPassword}>{showNewPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="New password (8+ characters)" placeholderTextColor={colors.muted} secureTextEntry={!showNewPassword} autoComplete="new-password" /><Pressable style={styles.softButton} onPress={() => void savePassword()} disabled={busy}><Text style={styles.softButtonText}>Update password</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Need professional support?</Text><Text style={styles.bodyText}>Reach a verified psychologist through the GWIZA community, or ask a trusted adult to help you find support.</Text></View>
-    {profile.role !== "psychologist" && profile.role !== "admin" && <View style={styles.card}><Text style={styles.sectionTitle}>Psychologist invitation</Text><Text style={styles.smallMuted}>Registered professionals can verify their access with a one-use administrator code.</Text><TextInput style={styles.input} value={invitation} onChangeText={setInvitation} placeholder="Invitation code" placeholderTextColor={colors.muted} autoCapitalize="characters" /><Pressable style={styles.softButton} onPress={() => void redeemInvite()}><Text style={styles.softButtonText}>Verify invitation</Text></Pressable></View>}
     <Pressable style={styles.signOutButton} onPress={onSignOut}><Text style={styles.signOutText}>Sign out</Text></Pressable>
   </ScrollView>;
 }

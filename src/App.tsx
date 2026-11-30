@@ -19,7 +19,7 @@ const roleOptions: { value: AppRole; label: string }[] = [
   { value: "teacher", label: "Teacher" },
   { value: "parent", label: "Parent / guardian" },
   { value: "other", label: "Other" },
-  { value: "psychologist", label: "Psychologist (invitation required)" },
+  { value: "psychologist", label: "Psychologist (code required)" },
 ];
 
 function initials(name = "") {
@@ -199,22 +199,33 @@ function Landing({
         const { error } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password });
         if (error) throw error;
       } else {
-        if (role === "psychologist" && !form.invitation.trim()) {
-          throw new Error("A psychologist invitation code from the GWIZA administrator is required.");
+        if (role === "psychologist") {
+          if (!form.invitation.trim()) throw new Error("Enter the invitation code provided by the GWIZA administrator.");
+          const response = await fetch("/api/psychologist-signup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email: form.email.trim(),
+              password: form.password,
+              displayName: form.name.trim(),
+              school: form.school.trim(),
+              inviteCode: form.invitation.trim(),
+            }),
+          });
+          const result = await response.json().catch(() => null) as { error?: string } | null;
+          if (!response.ok) throw new Error(result?.error ?? "Psychologist registration is temporarily unavailable.");
+          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password });
+          if (signInError) throw new Error(`Your account is verified, but automatic sign-in failed. Please sign in: ${signInError.message}`);
+          if (!signInData.session) throw new Error("Your account is verified, but automatic sign-in did not start. Please sign in.");
+          setFormMessage("Your psychologist account is verified and ready. Welcome to GWIZA.");
+          return;
         }
         const { data, error } = await supabase.auth.signUp({
           email: form.email.trim(),
           password: form.password,
-          options: { data: { display_name: form.name.trim(), school: form.school.trim() || null, role: role === "psychologist" ? "other" : role } },
+          options: { data: { display_name: form.name.trim(), school: form.school.trim() || null, role } },
         });
         if (error) throw error;
-        if (role === "psychologist" && data.user) {
-          if (!data.session) throw new Error("Check your email to confirm your account, then sign in and redeem your psychologist invitation from the profile settings.");
-          const { error: redeemError } = await supabase.rpc("redeem_psychologist_invite", {
-            invite_code: form.invitation.trim(),
-          });
-          if (redeemError) throw redeemError;
-        }
         setFormMessage(data.session
           ? "Your account is ready. Welcome to GWIZA."
           : "Account created. Check your email to confirm it, then sign in.");
@@ -1587,7 +1598,6 @@ function SettingsPage({ profile, session }: { profile: Profile; session: Session
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [invitation, setInvitation] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
   async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1619,16 +1629,48 @@ function SettingsPage({ profile, session }: { profile: Profile; session: Session
     setMessage(error ? error.message : "Profile photo updated.");
     setAvatarBusy(false);
   }
-  async function redeem() {
-    const { error } = await supabase!.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
-    setMessage(error ? error.message : "Your psychologist invitation was accepted. Sign out and back in to refresh your role.");
-  }
-  return <section className="content-page settings-page"><div className="page-heading"><div><span className="eyebrow">YOUR ACCOUNT, YOUR CHOICES</span><h1>Profile & settings<span className="heading-period">.</span></h1><p>Keep your account details up to date and choose what works for you.</p></div><div className="page-heading-art"><Settings size={24} /></div></div><div className="settings-layout"><div className="settings-card"><div className="settings-section-head"><div className="avatar avatar-profile">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(name)}</div><div><h2>Your profile</h2><p>This is how your community sees you.</p></div></div><label className="soft-button photo-button"><Activity size={14} /> {avatarBusy ? "Uploading…" : "Change profile photo"}<input type="file" accept="image/*" onChange={(event) => void uploadAvatar(event.target.files?.[0])} /></label><form className="settings-form" onSubmit={(event) => void saveProfile(event)}><label>Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={70} required /></label><label>Email address<input value={session.user.email ?? ""} readOnly /></label><label>School or community<input value={school} onChange={(event) => setSchool(event.target.value)} placeholder="Optional" maxLength={100} /></label><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save profile"} <Check size={15} /></button></form></div><div className="settings-card"><div className="settings-section-head"><div className="settings-icon"><ShieldCheck size={18} /></div><div><h2>Account security</h2><p>Use a unique password that you don't share.</p></div></div><form className="settings-form" onSubmit={(event) => void changePassword(event)}><label>Current password<div className="password-wrap"><input type={showCurrentPassword ? "text" : "password"} autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /><button type="button" className="password-toggle" onClick={() => setShowCurrentPassword(!showCurrentPassword)} aria-label={showCurrentPassword ? "Hide current password" : "Show current password"}>{showCurrentPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label><label>New password<div className="password-wrap"><input type={showNewPassword ? "text" : "password"} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowNewPassword(!showNewPassword)} aria-label={showNewPassword ? "Hide new password" : "Show new password"}>{showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label><button className="soft-button" disabled={busy}>Update password <ArrowRight size={14} /></button></form>{profile.role !== "psychologist" && profile.role !== "admin" && <div className="redeem-invite"><span className="form-caption">ARE YOU A REGISTERED PSYCHOLOGIST?</span><p>Enter the invitation code provided by the GWIZA administrator.</p><div className="invite-inline"><input value={invitation} onChange={(event) => setInvitation(event.target.value)} placeholder="Invitation code" /><button className="soft-button" onClick={() => void redeem()}>Verify</button></div></div>}</div></div>{message && <div className="form-message success" role="status">{message}</div>}</section>;
+  return (
+    <section className="content-page settings-page">
+      <div className="page-heading">
+        <div><span className="eyebrow">YOUR ACCOUNT, YOUR CHOICES</span><h1>Profile & settings<span className="heading-period">.</span></h1><p>Keep your account details up to date and choose what works for you.</p></div>
+        <div className="page-heading-art"><Settings size={24} /></div>
+      </div>
+      <div className="settings-layout">
+        <div className="settings-card">
+          <div className="settings-section-head">
+            <div className="avatar avatar-profile">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(name)}</div>
+            <div><h2>Your profile</h2><p>This is how your community sees you.</p></div>
+          </div>
+          <label className="soft-button photo-button"><Activity size={14} /> {avatarBusy ? "Uploading…" : "Change profile photo"}<input type="file" accept="image/*" onChange={(event) => void uploadAvatar(event.target.files?.[0])} /></label>
+          <form className="settings-form" onSubmit={(event) => void saveProfile(event)}>
+            <label>Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={70} required /></label>
+            <label>Email address<input value={session.user.email ?? ""} readOnly /></label>
+            <label>School or community<input value={school} onChange={(event) => setSchool(event.target.value)} placeholder="Optional" maxLength={100} /></label>
+            <button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save profile"} <Check size={15} /></button>
+          </form>
+        </div>
+        <div className="settings-card">
+          <div className="settings-section-head">
+            <div className="settings-icon"><ShieldCheck size={18} /></div>
+            <div><h2>Account security</h2><p>Use a unique password that you don't share.</p></div>
+          </div>
+          <form className="settings-form" onSubmit={(event) => void changePassword(event)}>
+            <label>Current password<div className="password-wrap"><input type={showCurrentPassword ? "text" : "password"} autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /><button type="button" className="password-toggle" onClick={() => setShowCurrentPassword(!showCurrentPassword)} aria-label={showCurrentPassword ? "Hide current password" : "Show current password"}>{showCurrentPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            <label>New password<div className="password-wrap"><input type={showNewPassword ? "text" : "password"} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowNewPassword(!showNewPassword)} aria-label={showNewPassword ? "Hide new password" : "Show new password"}>{showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></label>
+            <button className="soft-button" disabled={busy}>Update password <ArrowRight size={14} /></button>
+          </form>
+        </div>
+      </div>
+      {message && <div className="form-message success" role="status">{message}</div>}
+    </section>
+  );
 }
 
 function AdminPortal() {
   const [invitations, setInvitations] = useState<{ id: string; code: string; label: string; used_at: string | null; created_at: string }[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [moods, setMoods] = useState<{
     school: string;
     checkin_count: number | null;
@@ -1649,6 +1691,12 @@ function AdminPortal() {
   const [report, setReport] = useState(false);
   const schools = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
   const filteredMoods = useMemo(() => moods.filter((item) => filterSchool === "all" || item.school === filterSchool), [moods, filterSchool]);
+  const filteredProfiles = useMemo(() => {
+    const query = memberSearch.trim().toLowerCase();
+    return query
+      ? profiles.filter((person) => `${person.display_name} ${person.school ?? ""} ${person.role}`.toLowerCase().includes(query))
+      : profiles;
+  }, [profiles, memberSearch]);
   const checkinCount = filteredMoods.reduce((sum, item) => sum + Number(item.checkin_count), 0);
   const average = checkinCount
     ? filteredMoods.reduce((sum, item) => sum + Number(item.average_score) * Number(item.checkin_count), 0) / checkinCount
@@ -1718,6 +1766,31 @@ function AdminPortal() {
     if (error) setMessage(error.message);
     else await load();
   }
+  async function deleteUser(person: Profile) {
+    setDeletingUserId(person.id);
+    setMessage("");
+    try {
+      const { data: { session: currentSession }, error: sessionError } = await supabase!.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!currentSession?.access_token) throw new Error("Sign in again before deleting an account.");
+      const response = await fetch("/api/admin/delete-user", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${currentSession.access_token}`,
+        },
+        body: JSON.stringify({ userId: person.id }),
+      });
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(result?.error ?? "The account could not be permanently deleted.");
+      setMessage(`${person.display_name} and their account data were permanently deleted.`);
+      await load();
+    } catch (error) {
+      setMessage(`Account deletion failed: ${getErrorMessage(error)}`);
+    } finally {
+      setDeletingUserId(null);
+    }
+  }
   function printReport() {
     setReport(true);
     window.setTimeout(() => window.print(), 100);
@@ -1776,7 +1849,8 @@ function AdminPortal() {
       </div>
       <section className="admin-card member-admin">
         <div className="admin-card-heading"><div><span className="eyebrow">COMMUNITY CARE</span><h2>Members</h2></div><span className="members-count">{profiles.length} accounts</span></div>
-        <div className="member-table">{profiles.slice(0, 12).map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || "GWIZA community"}</small></div><select aria-label={`Role for ${person.display_name}`} value={person.role} disabled={person.role === "admin"} onChange={(event) => void changeRole(person, event.target.value as AppRole)}>{roleOptions.filter((option) => option.value !== "psychologist" || person.role === "psychologist").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}{person.role === "admin" && <option value="admin">Administrator</option>}</select></div>)}{profiles.length > 12 && <p className="member-more">Showing 12 of {profiles.length} members.</p>}</div>
+        <label className="member-search">Search members<input type="search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Name, school, or role" /></label>
+        <div className="member-table">{filteredProfiles.map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || "GWIZA community"}</small></div><select aria-label={`Role for ${person.display_name}`} value={person.role} disabled={person.role === "admin"} onChange={(event) => void changeRole(person, event.target.value as AppRole)}>{roleOptions.filter((option) => option.value !== "psychologist" || person.role === "psychologist").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}{person.role === "admin" && <option value="admin">Administrator</option>}</select>{person.role !== "admin" && <button type="button" className="soft-button danger-action member-delete" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this account?", message: `${person.display_name}'s account, profile photo, journal entries, check-ins, messages, memberships, and invitations will be permanently deleted. This cannot be undone.`, confirmLabel: deletingUserId === person.id ? "Deleting…" : "Delete permanently", onConfirm: () => void deleteUser(person) })} aria-label={`Permanently delete ${person.display_name}`}><Trash2 size={12} />{deletingUserId === person.id ? "Deleting…" : "Delete"}</button>}</div>)}{!filteredProfiles.length && <p className="member-more">No community members match that search.</p>}</div>
       </section>
       <AdminGroupManager profiles={profiles} onNotice={setMessage} />
       <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Anonymous school-level results suppress groups smaller than five participants.</p>

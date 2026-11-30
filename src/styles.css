@@ -650,13 +650,16 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .invite-used { color: var(--muted-2); font-size: 7px; font-weight: 700; }
 .member-admin { margin-top: 11px; }
 .members-count { color: var(--muted); font-size: 8px; }
-.member-table { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 20px; margin-top: 10px; }
+.member-search { display: grid; max-width: 290px; gap: 4px; margin-top: 10px; color: var(--muted); font-size: 8px; }
+.member-search input { min-height: 30px; border: 1px solid var(--line); border-radius: 5px; padding: 0 8px; background: var(--surface); color: var(--ink); font-size: 9px; }
+.member-table { display: grid; max-height: 480px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 3px 20px; overflow-y: auto; margin-top: 10px; }
 .member-table-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 2px; border-bottom: 1px solid var(--line); }
-.member-table-row > div { display: grid; min-width: 0; gap: 3px; }
+.member-table-row > div { display: grid; flex: 1; min-width: 0; gap: 3px; }
 .member-table-row > div b { overflow: hidden; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .member-table-row > div small { color: var(--muted); font-size: 7px; }
 .member-table-row select { width: 100px; min-height: 24px; margin-left: auto; font-size: 7px; }
 .member-table-row select:disabled { color: var(--muted); opacity: 1; }
+.member-delete { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; }
 .member-more { color: var(--muted); font-size: 8px; }
 .admin-footnote { display: flex; align-items: flex-start; gap: 6px; color: var(--muted-2); font-size: 8px; line-height: 1.55; }
 .admin-footnote svg { flex: 0 0 auto; color: var(--green); }

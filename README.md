@@ -4,14 +4,15 @@ GWIZA APP is a peer-support space for its community. The web client is a respons
 
 ## Run the web app
 
-1. Add your Supabase project URL and **anon/public** key to the root `.env.local` file. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side; never add a `VITE_` prefix to it.
-2. Run the migrations in `supabase/migrations/` in filename order in the Supabase SQL editor. If migrations 001 and 002 are already applied, run `202611300003_message_interactions.sql` next. Then run `202611300004_group_management.sql`; it fixes group-membership policy recursion and creates groups with their members in one transaction.
+1. Add your Supabase project URL and **anon/public** key to the root `.env.local` file.
+2. Run any migrations not yet applied from `supabase/migrations/` in filename order in the Supabase SQL editor. If migrations through `202611300004_group_management.sql` are already applied, run `202611300005_account_security.sql` before deploying these changes.
 3. Set `SUPABASE_SERVICE_ROLE_KEY` and `ADMIN_PASSWORD` in `.env.local`, then run `npm run bootstrap:admin`. This creates or provisions the administrator account using Supabase Auth. The script resets that account's password to `ADMIN_PASSWORD`; change it after the first sign-in.
 4. Run `npm run dev` and open the local address Vite prints.
 
 The provided `.env.local` is ignored by Git. `.env.example` lists the required variables without credentials.
+`npm run dev` starts the Vite client only; use `vercel dev` to run the `/api/` functions locally, or test them on the deployed Vercel site.
 
-There are currently no Supabase Edge Functions to deploy. Psychologist invitations, chat access, and aggregate reports use database functions and row-level security; administrator bootstrap runs locally through `npm run bootstrap:admin`.
+Psychologist sign-up checks and consumes its one-use invitation during account creation, confirms the account without sending a confirmation email, and signs the psychologist in immediately. Other account types continue using Supabase's normal email-confirmation flow. The Vercel functions under `api/` perform psychologist registration and administrator account deletion; set `SUPABASE_SERVICE_ROLE_KEY` as a **server-only Vercel environment variable** for Production and Preview as needed, then redeploy. Do not prefix it with `VITE_` or `EXPO_PUBLIC_`, and never add it to the Android build. Admin deletion permanently removes the Auth account, profile, authored messages, journal/check-in data, memberships, invitations, and profile photos.
 
 ## Accounts and privacy
 
@@ -23,7 +24,7 @@ Anonymous-circle messages are stored without a sender ID. The journal and person
 
 Deploy the web app to an HTTPS host (for example Vercel). The PWA updates from the deployed site; desktop users can install it from their supported browser's install control. Set `VITE_ANDROID_APK_URL` in the web deployment environment to the direct APK asset URL (for example `https://github.com/Ayamikani-Rukundo/GWIZA-APP/releases/latest/download/gwiza-app.apk`) to enable the landing-page download. Update the variable and redeploy whenever its URL changes.
 
-For Vercel, import this repository and keep the project root set to the repository root. [vercel.json](./vercel.json) configures the Vite build, `dist` output, client-side refresh fallback, and cache behavior so deployments receive updated app files. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as Vercel environment variables; `VITE_ANDROID_APK_URL` is optional until the APK is published. Never add `SUPABASE_SERVICE_ROLE_KEY` to Vercel's client build. Vercel serves the app but does not provide persistent storage: profiles, messages, journals, check-ins, and uploaded files must be stored in Supabase.
+For Vercel, import this repository and keep the project root set to the repository root. [vercel.json](./vercel.json) configures the Vite build, `dist` output, client-side refresh fallback, and cache behavior. Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the optional `VITE_ANDROID_APK_URL` as Vercel environment variables. Also add `SUPABASE_SERVICE_ROLE_KEY` separately as a server-only variable for the `/api/` functions; it must not have a `VITE_` prefix or be exposed to the client. Vercel serves the app but does not provide persistent storage: profiles, messages, journals, check-ins, and uploaded files must be stored in Supabase.
 
 The native Android source is under `mobile/`. It uses its own mobile layouts and stores Supabase auth sessions with Android secure storage. For local development, it reads the Supabase values from the root `.env.local`. To create a distributable APK, configure an Expo/EAS project and add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS build variables, then run `npm run mobile:apk`. To build and publish a new GitHub release from PowerShell, run `.\scripts\publish-android-release.ps1` from the repository root; it increments the Android version code, pushes that change, builds the APK with EAS, and attaches it to a GitHub Release. New Android releases are installed by installing the newer APK; unlike the PWA, Android app updates are not automatic.
 

@@ -38,6 +38,7 @@
     "extra": {
       "supabaseUrl": "https://yieopxpsvqqowwqhzmjn.supabase.co",
       "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlpZW9weHBzdnFxb3d3cWh6bWpuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5ODM3MjMsImV4cCI6MjExMTU1OTcyM30.w7BGkNYE86EMESRlnABz0uN0HCmPfd4hYRx1VI8wlOo",
+      "apiBaseUrl": "https://gwiza-app.vercel.app",
       "eas": {
         "projectId": "cc1facd6-3b21-4a87-94e8-7d2736401254"
       }
