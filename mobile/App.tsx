@@ -1,3 +1,4 @@
+import "react-native-url-polyfill/auto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
