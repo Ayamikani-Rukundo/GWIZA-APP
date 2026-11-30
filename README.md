@@ -21,7 +21,7 @@ Anonymous-circle messages are stored without a sender ID. The journal and person
 
 ## Desktop and Android
 
-Deploy the web app to an HTTPS host (for example Vercel). The PWA updates from the deployed site; desktop users can install it from their supported browser's install control. Set `VITE_ANDROID_APK_URL` in the web deployment environment to the published APK release URL to enable the landing-page download.
+Deploy the web app to an HTTPS host (for example Vercel). The PWA updates from the deployed site; desktop users can install it from their supported browser's install control. Set `VITE_ANDROID_APK_URL` in the web deployment environment to the direct APK asset URL (for example `https://github.com/Ayamikani-Rukundo/GWIZA-APP/releases/latest/download/gwiza-app.apk`) to enable the landing-page download. Update the variable and redeploy whenever its URL changes.
 
 The native Android source is under `mobile/`. It uses its own mobile layouts and stores Supabase auth sessions with Android secure storage. For local development, it reads the Supabase values from the root `.env.local`. To create a distributable APK, configure an Expo/EAS project and add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS build variables, then run `npm run mobile:apk`. New Android releases are installed by installing the newer APK; unlike the PWA, Android app updates are not automatic.
 
