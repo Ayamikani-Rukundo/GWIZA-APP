@@ -215,34 +215,36 @@ function Landing({
                 {dark ? <Sun size={17} /> : <Moon size={17} />}
               </button>
             </div>
-            <div className="welcome-copy">
-              <div className="eyebrow"><span className="eyebrow-line" /> A CALMER SPACE TO CONNECT</div>
-              <h1>You don't have to<br /><span>carry it alone.</span></h1>
-              <p className="welcome-description">A thoughtful, private place to check in, write things out, and connect with people who understand.</p>
-              <div className="welcome-points">
-                <span><ShieldCheck size={15} /> Share at your own pace</span>
-                <span><MessageCircle size={15} /> Find your support circle</span>
-                <span><Heart size={15} /> A little care, every day</span>
+            <div className="welcome-main">
+              <div className="welcome-copy">
+                <div className="eyebrow"><span className="eyebrow-line" /> A CALMER SPACE TO CONNECT</div>
+                <h1>You don't have to<br /><span>carry it alone.</span></h1>
+                <p className="welcome-description">A thoughtful, private place to check in, write things out, and connect with people who understand.</p>
+                <div className="welcome-points">
+                  <span><ShieldCheck size={15} /> Share at your own pace</span>
+                  <span><MessageCircle size={15} /> Find your support circle</span>
+                  <span><Heart size={15} /> A little care, every day</span>
+                </div>
+                <p className="safety-note">GWIZA APP offers peer support, not diagnosis or emergency care. If you feel unsafe or need urgent help, contact a trusted adult, school counsellor, or local emergency services.</p>
               </div>
-              <p className="safety-note">GWIZA APP offers peer support, not diagnosis or emergency care. If you feel unsafe or need urgent help, contact a trusted adult, school counsellor, or local emergency services.</p>
+              <div className="install-pointers" aria-hidden="true">
+                <div className="install-pointer"><span>DESKTOP</span><div><Flame className="pointer-flame" size={40} /><ArrowDown className="pointer-arrow" size={86} strokeWidth={3} /><Flame className="pointer-flame" size={40} /></div></div>
+                <div className="install-pointer"><span>ANDROID PHONE</span><div><Flame className="pointer-flame" size={40} /><ArrowDown className="pointer-arrow" size={86} strokeWidth={3} /><Flame className="pointer-flame" size={40} /></div></div>
+              </div>
+              <div className="install-actions">
+                <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("desktop"); }}>
+                  <span className="install-card-icon"><Download size={18} /></span>
+                  <span><strong>Use on desktop</strong><small>Install the web app</small></span>
+                  <ArrowRight size={16} className="install-arrow" />
+                </button>
+                <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("phone"); }}>
+                  <span className="install-card-icon phone-icon"><Activity size={18} /></span>
+                  <span><strong>Use on phone</strong><small>Get the Android app</small></span>
+                  <ArrowRight size={16} className="install-arrow" />
+                </button>
+              </div>
+              <div className="welcome-footer"><span>✦</span> You choose what to share. Listening is support, too.</div>
             </div>
-            <div className="install-pointers" aria-hidden="true">
-              <div className="install-pointer"><span>DESKTOP</span><div><Flame className="pointer-flame" size={40} /><ArrowDown className="pointer-arrow" size={86} strokeWidth={3} /><Flame className="pointer-flame" size={40} /></div></div>
-              <div className="install-pointer"><span>ANDROID PHONE</span><div><Flame className="pointer-flame" size={40} /><ArrowDown className="pointer-arrow" size={86} strokeWidth={3} /><Flame className="pointer-flame" size={40} /></div></div>
-            </div>
-            <div className="install-actions">
-              <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("desktop"); }}>
-                <span className="install-card-icon"><Download size={18} /></span>
-                <span><strong>Use on desktop</strong><small>Install the web app</small></span>
-                <ArrowRight size={16} className="install-arrow" />
-              </button>
-              <button className="install-card" onClick={() => { setInstallMessage(""); setShowGuide("phone"); }}>
-                <span className="install-card-icon phone-icon"><Activity size={18} /></span>
-                <span><strong>Use on phone</strong><small>Get the Android app</small></span>
-                <ArrowRight size={16} className="install-arrow" />
-              </button>
-            </div>
-            <div className="welcome-footer"><span>✦</span> You choose what to share. Listening is support, too.</div>
           </>
         )}
       </section>
