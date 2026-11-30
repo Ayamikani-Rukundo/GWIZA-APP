@@ -68,15 +68,28 @@ Assert-LastExitCode "Pushing the Android version code"
 
 $tag = "android-v$version-$nextVersionCode"
 $outputDirectory = Join-Path $repoRoot "release"
-$apkPath = Join-Path $outputDirectory "gwiza-app.apk"
+$apkPath = Join-Path $outputDirectory "gwiza-app-$version-$nextVersionCode.apk"
+$releaseAssetDirectory = Join-Path $outputDirectory $tag
+$assetPath = Join-Path $releaseAssetDirectory "gwiza-app.apk"
+if (Test-Path $assetPath) {
+  throw "Release asset already exists and will not be overwritten: $assetPath"
+}
 New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
+New-Item -ItemType Directory -Force -Path $releaseAssetDirectory | Out-Null
 
 Push-Location $mobileRoot
 try {
   npx.cmd --yes eas-cli@latest build --platform android --profile preview --non-interactive --wait
   Assert-LastExitCode "Building the Android APK with EAS"
-  npx.cmd --yes eas-cli@latest build:download --latest --platform android --path $apkPath
-  Assert-LastExitCode "Downloading the Android APK"
+  $releaseCommit = (git rev-parse HEAD).Trim()
+  $buildListJson = (& npx.cmd --yes eas-cli@latest build:list --platform android --status finished --git-commit-hash $releaseCommit --limit 10 --json) -join "`n"
+  Assert-LastExitCode "Finding the completed EAS build"
+  $releaseBuilds = @(ConvertFrom-Json -InputObject $buildListJson)
+  $releaseBuild = $releaseBuilds | Where-Object { $_.buildProfile -eq "preview" -and $_.appBuildVersion -eq [string]$nextVersionCode } | Select-Object -First 1
+  if (-not $releaseBuild.artifacts.applicationArchiveUrl) {
+    throw "Could not find the APK artifact for version code $nextVersionCode built from commit $releaseCommit."
+  }
+  Invoke-WebRequest -Uri $releaseBuild.artifacts.applicationArchiveUrl -OutFile $apkPath -UseBasicParsing
 } finally {
   Pop-Location
 }
@@ -85,8 +98,9 @@ if (-not (Test-Path $apkPath) -or (Get-Item $apkPath).Length -lt 1000000) {
   throw "The downloaded APK is missing or unexpectedly small: $apkPath"
 }
 
+Copy-Item -LiteralPath $apkPath -Destination $assetPath
 $notes = "Android APK for GWIZA APP $version (version code $nextVersionCode). Built from commit $(git rev-parse --short HEAD)."
-gh release create $tag "$apkPath#gwiza-app.apk" --repo $repo --title "GWIZA APP Android $version ($nextVersionCode)" --notes $notes
+gh release create $tag $assetPath --repo $repo --title "GWIZA APP Android $version ($nextVersionCode)" --notes $notes
 Assert-LastExitCode "Publishing the APK release"
 Write-Output "Release published: https://github.com/$repo/releases/tag/$tag"
 Write-Output "APK URL: https://github.com/$repo/releases/latest/download/gwiza-app.apk"
