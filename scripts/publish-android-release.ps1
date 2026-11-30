@@ -89,7 +89,8 @@ try {
   if (-not $releaseBuild.artifacts.applicationArchiveUrl) {
     throw "Could not find the APK artifact for version code $nextVersionCode built from commit $releaseCommit."
   }
-  Invoke-WebRequest -Uri $releaseBuild.artifacts.applicationArchiveUrl -OutFile $apkPath -UseBasicParsing
+  curl.exe --fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 600 --output $apkPath $releaseBuild.artifacts.applicationArchiveUrl
+  Assert-LastExitCode "Downloading the Android APK"
 } finally {
   Pop-Location
 }
