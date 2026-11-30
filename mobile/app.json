@@ -15,7 +15,9 @@
       "package": "rw.gwiza.app",
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "resize",
-      "blockedPermissions": ["android.permission.RECORD_AUDIO"],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "assets/gwiza-logo.png",
         "backgroundColor": "#f8faf8"
@@ -30,9 +32,16 @@
           "photosPermission": "Choose a profile photo for your GWIZA account.",
           "microphonePermission": false
         }
-        ],
-        "expo-status-bar"
+      ],
+      "expo-status-bar"
     ],
-    "extra": {}
+    "extra": {
+      "supabaseUrl": "https://yieopxpsvqqowwqhzmjn.supabase.co",
+      "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlpZW9weHBzdnFxb3d3cWh6bWpuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5ODM3MjMsImV4cCI6MjExMTU1OTcyM30.w7BGkNYE86EMESRlnABz0uN0HCmPfd4hYRx1VI8wlOo",
+      "eas": {
+        "projectId": "cc1facd6-3b21-4a87-94e8-7d2736401254"
+      }
+    },
+    "owner": "ayamikani"
   }
 }
