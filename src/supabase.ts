@@ -26,6 +26,7 @@ export interface Conversation {
   title: string | null;
   kind: "direct" | "group" | "anonymous";
   created_at: string;
+  created_by?: string | null;
 }
 
 export interface ChatMessage {

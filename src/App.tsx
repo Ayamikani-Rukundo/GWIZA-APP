@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, Check,
   CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
@@ -47,6 +47,30 @@ function calculateCheckinStreak(entries: { created_at: string }[]) {
   return streak;
 }
 
+type ConfirmationRequest = {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+};
+
+function ConfirmationDialog({ request, onClose }: { request: ConfirmationRequest | null; onClose: () => void }) {
+  if (!request) return null;
+  return (
+    <div className="confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <span className="confirm-icon"><Trash2 size={17} /></span>
+        <h2 id="confirm-title">{request.title}</h2>
+        <p>{request.message}</p>
+        <div className="confirm-actions">
+          <button type="button" className="soft-button" onClick={onClose}>Cancel</button>
+          <button type="button" className="confirm-danger" onClick={() => { onClose(); request.onConfirm(); }}>{request.confirmLabel}</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -54,6 +78,14 @@ export default function App() {
   const [dark, setDark] = useState(() => localStorage.getItem("gwiza-theme") === "dark");
   const [installPrompt, setInstallPrompt] = useState<InstallEvent | null>(null);
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => {
+      setNotice((current) => current === notice ? "" : current);
+    }, 5000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -535,7 +567,36 @@ function Messages({
 }) {
   const [search, setSearch] = useState("");
   const [showNewGroup, setShowNewGroup] = useState(false);
+  const [actionConversationId, setActionConversationId] = useState("");
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  const [deletingConversationId, setDeletingConversationId] = useState("");
   const visible = useMemo(() => conversations.filter((item) => (item.title ?? item.kind).toLowerCase().includes(search.toLowerCase())), [conversations, search]);
+  useEffect(() => {
+    if (!actionConversationId) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest(".conversation-actions-menu, .conversation-more")) {
+        setActionConversationId("");
+      }
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [actionConversationId]);
+  async function deleteConversation(conversation: Conversation) {
+    setDeletingConversationId(conversation.id);
+    try {
+      const { error } = await supabase!.from("conversations").delete().eq("id", conversation.id);
+      if (error) onNotice(error.message);
+      else {
+        if (active?.id === conversation.id) setActive(null);
+        await refresh();
+      }
+    } catch (error) {
+      onNotice(`This conversation could not be deleted: ${getErrorMessage(error)}`);
+    } finally {
+      setDeletingConversationId("");
+      setActionConversationId("");
+    }
+  }
   return (
     <div className={`messages-layout ${active ? "conversation-open" : ""}`}>
       <section className="conversation-list">
@@ -544,13 +605,43 @@ function Messages({
         <div className="online-label"><span className="online-dot" /> YOUR CONVERSATIONS <span className="list-count">{visible.length}</span></div>
         <div className="conversation-scroll">
           {loading && <div className="subtle-empty">Loading your space…</div>}
-          {!loading && visible.map((conversation) => (
-            <button key={conversation.id} className={`conversation-row ${active?.id === conversation.id ? "selected" : ""}`} onClick={() => setActive(conversation)}>
-              <div className={`conversation-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={19} /> : initials(conversation.title ?? "Group")}</div>
-              <div className="conversation-details"><b>{conversation.title ?? (conversation.kind === "anonymous" ? "The anonymous circle" : "Support group")}</b><small>{conversation.kind === "anonymous" ? "Anonymous · just listen or share" : conversation.kind === "group" ? "Group conversation" : "Private conversation"}</small></div>
-              <span className="conversation-time">{conversation.kind === "anonymous" ? "SAFE" : ""}</span>
-            </button>
-          ))}
+          {!loading && visible.map((conversation) => {
+            const canDelete = conversation.kind === "group"
+              ? conversation.created_by === profile.id || profile.role === "admin"
+              : conversation.kind === "direct" && conversation.created_by === profile.id;
+            return (
+              <div className="conversation-row-wrap" key={conversation.id}>
+                <button
+                  className={`conversation-row ${active?.id === conversation.id ? "selected" : ""}`}
+                  onClick={() => setActive(conversation)}
+                  onContextMenu={(event) => {
+                    if (!canDelete) return;
+                    event.preventDefault();
+                    setActionConversationId(conversation.id);
+                  }}
+                  aria-label={`Open ${conversation.title ?? (conversation.kind === "anonymous" ? "anonymous circle" : "conversation")}`}
+                >
+                  <div className={`conversation-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={19} /> : initials(conversation.title ?? "Group")}</div>
+                  <div className="conversation-details"><b>{conversation.title ?? (conversation.kind === "anonymous" ? "The anonymous circle" : "Support group")}</b><small>{conversation.kind === "anonymous" ? "Anonymous · just listen or share" : conversation.kind === "group" ? "Group conversation" : "Private conversation"}</small></div>
+                  <span className="conversation-time">{conversation.kind === "anonymous" ? "SAFE" : ""}</span>
+                </button>
+                {canDelete && <button className="conversation-more" onClick={() => setActionConversationId(actionConversationId === conversation.id ? "" : conversation.id)} aria-label="Conversation actions" title="Conversation actions"><MoreHorizontal size={17} /></button>}
+                {actionConversationId === conversation.id && canDelete && (
+                  <div className="conversation-actions-menu">
+                    <button className="delete-action" disabled={deletingConversationId === conversation.id} onClick={() => {
+                      setActionConversationId("");
+                      setConfirmation({
+                        title: "Delete this chat?",
+                        message: "This permanently deletes the conversation and its messages for everyone. This cannot be undone.",
+                        confirmLabel: "Delete chat",
+                        onConfirm: () => void deleteConversation(conversation),
+                      });
+                    }}><Trash2 size={13} /> Delete chat</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {!loading && !visible.length && <div className="subtle-empty">{conversations.length ? "No conversations match that search." : "Your anonymous support circle will appear here."}</div>}
         </div>
         <div className="list-divider" />
@@ -573,7 +664,8 @@ function Messages({
       {active ? <ChatWindow key={active.id} profile={profile} conversation={active} conversations={conversations} onBack={() => setActive(null)} /> : (
         <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><span className="eyebrow">A LITTLE SPACE, JUST FOR YOU</span><h2>Start with a hello.<br /><span>Or just listen.</span></h2><p>Choose a conversation or reach out to someone from your community. Your words are yours to share.</p><button className="soft-button" onClick={() => void refresh(true)}><Compass size={15} /> Refresh conversations</button><div className="chat-tip"><ShieldCheck size={15} /><span>Take your time. You never have to share more than feels right.</span></div></section>
       )}
-      {showNewGroup && <NewGroup people={people} onClose={() => setShowNewGroup(false)} onCreated={(conversation) => { setShowNewGroup(false); setActive(conversation); void refresh(); }} onNotice={onNotice} />}
+      {showNewGroup && <NewGroup people={people} profile={profile} onClose={() => setShowNewGroup(false)} onCreated={(conversation) => { setShowNewGroup(false); setActive(conversation); void refresh(); }} onNotice={onNotice} />}
+      <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
     </div>
   );
 }
@@ -602,6 +694,7 @@ function ChatWindow({
   const [forwardId, setForwardId] = useState("");
   const [busyMessageId, setBusyMessageId] = useState("");
   const [errorText, setErrorText] = useState("");
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   const draftKey = `gwiza:chat-draft:${profile.id}:${conversation.id}`;
   const [draftReadyKey, setDraftReadyKey] = useState("");
@@ -812,7 +905,6 @@ function ChatWindow({
   }
 
   async function deleteMessage(messageId: string) {
-    if (!window.confirm("Delete this message for everyone? This cannot be undone.")) return;
     setBusyMessageId(messageId);
     try {
       const { error } = await supabase!.rpc("delete_gwiza_message", { target_message_id: messageId });
@@ -872,7 +964,12 @@ function ChatWindow({
           const quotedMessage = message.reply_to_id ? messages.find((item) => item.id === message.reply_to_id) : null;
           const canEdit = mine && Date.now() - new Date(message.created_at).getTime() <= 15 * 60 * 1000;
           return (
-            <div key={message.id} className={`message-line ${mine ? "mine" : ""}`}>
+            <div key={message.id} className={`message-line ${mine ? "mine" : ""}`} onContextMenu={(event) => {
+              event.preventDefault();
+              setMenuMessageId(message.id);
+              setEmojiPickerId("");
+              setForwardId("");
+            }}>
               {!mine && <div className="message-avatar">{initials(alias)}</div>}
               <div className="message-body-wrap">
                 {!mine && <span className="message-sender">{conversation.kind === "anonymous" ? alias : alias}</span>}
@@ -882,7 +979,15 @@ function ChatWindow({
                     <button onClick={() => { setReplyTo(message); setMenuMessageId(""); }}><CornerUpLeft size={13} /> Reply</button>
                     <button onClick={() => { setForwardId(forwardId === message.id ? "" : message.id); setMenuMessageId(""); }}><Forward size={13} /> Forward</button>
                     {canEdit && <button onClick={() => { setEditingId(message.id); setEditDraft(message.body); setMenuMessageId(""); }}><Pencil size={13} /> Edit</button>}
-                    {mine && <button className="delete-action" onClick={() => void deleteMessage(message.id)} disabled={busyMessageId === message.id}><Trash2 size={13} /> Delete</button>}
+                    {mine && <button className="delete-action" onClick={() => {
+                      setMenuMessageId("");
+                      setConfirmation({
+                        title: "Delete this message?",
+                        message: "This removes the message for everyone in this conversation. This cannot be undone.",
+                        confirmLabel: "Delete message",
+                        onConfirm: () => void deleteMessage(message.id),
+                      });
+                    }} disabled={busyMessageId === message.id}><Trash2 size={13} /> Delete</button>}
                   </div>
                 )}
                 {emojiPickerId === message.id && (
@@ -933,24 +1038,40 @@ function ChatWindow({
         <button className="send-button" type="submit" disabled={!draft.trim() || busy} aria-label="Send message"><Send size={17} /></button>
       </form>
       {emojiPickerId === "composer" && <div className="composer-emoji-picker" aria-label="Choose an emoji">{messageEmojis.map((emoji) => <button key={emoji} onClick={() => addEmoji(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>}
+      <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
     </section>
   );
 }
 
-function NewGroup({ people, onClose, onCreated, onNotice }: { people: Profile[]; onClose: () => void; onCreated: (conversation: Conversation) => void; onNotice: (message: string) => void }) {
+function NewGroup({ people, profile, onClose, onCreated, onNotice }: { people: Profile[]; profile: Profile; onClose: () => void; onCreated: (conversation: Conversation) => void; onNotice: (message: string) => void }) {
   const [title, setTitle] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const createLock = useRef(false);
   async function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (createLock.current) return;
+    createLock.current = true;
     setBusy(true);
-    const { data, error } = await supabase!.from("conversations").insert({ title: title.trim(), kind: "group" }).select("*").single();
-    if (error) { onNotice(error.message); setBusy(false); return; }
-    const { data: authData } = await supabase!.auth.getUser();
-    const memberRows = [authData.user?.id, ...selected].filter(Boolean).map((id) => ({ conversation_id: data.id as string, user_id: id as string }));
-    const { error: membersError } = await supabase!.from("conversation_members").insert(memberRows);
-    if (membersError) { onNotice(`Group created, but some members could not be added: ${membersError.message}`); setBusy(false); return; }
-    onCreated(data as Conversation);
+    try {
+      const { data, error } = await supabase!.rpc("create_gwiza_group", {
+        group_title: title.trim(),
+        invited_user_ids: selected,
+      });
+      if (error) { onNotice(error.message); return; }
+      onCreated({
+        id: data as string,
+        title: title.trim(),
+        kind: "group",
+        created_at: new Date().toISOString(),
+        created_by: profile.id,
+      });
+    } catch (error) {
+      onNotice(`The group could not be created: ${getErrorMessage(error)}`);
+    } finally {
+      createLock.current = false;
+      setBusy(false);
+    }
   }
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal-card" onSubmit={(event) => void create(event)}><div className="modal-heading"><div><span className="eyebrow">MAKE A SPACE TOGETHER</span><h2>Start a group</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><label>Group name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="A name that feels welcoming" maxLength={70} required /></label><div className="member-picker"><span className="form-caption">INVITE PEOPLE</span>{people.map((person) => <label className="member-option" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} /><span className="avatar avatar-mini">{initials(person.display_name)}</span><span>{person.display_name}</span></label>)}</div><button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create group"} <ArrowRight size={16} /></button></form></div>;
 }
@@ -1074,6 +1195,7 @@ function Journal({ profile }: { profile: Profile }) {
   const [selectedPath, setSelectedPath] = useState(prompts[0].id);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const draftKey = `gwiza:journal-draft:${profile.id}:${selected?.id ?? "new"}`;
   const [draftReadyKey, setDraftReadyKey] = useState("");
   async function load() {
@@ -1163,12 +1285,11 @@ function Journal({ profile }: { profile: Profile }) {
     setMessage("");
   }
   async function remove(entry: Entry) {
-    if (!window.confirm("Delete this private reflection? This cannot be undone.")) return;
     const { error } = await supabase!.from("diary_entries").delete().eq("id", entry.id);
     if (error) setMessage(error.message);
     else { if (selected?.id === entry.id) newEntry(); await load(); }
   }
-  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button type="button" className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{!selected && <><div className="journal-paths" aria-label="Choose a reflection style">{prompts.map((choice) => <button type="button" key={choice.id} className={`journal-path ${selectedPath === choice.id ? "selected" : ""}`} onClick={() => choosePrompt(choice.id)}>{choice.label}</button>)}</div><div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button type="button" onClick={() => choosePrompt(prompts[Math.floor(Math.random() * prompts.length)].id)}>Another prompt <ArrowRight size={12} /></button></div></>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div><small className="draft-status">{draftReadyKey === draftKey && (title || content) ? "Draft saved in this browser tab." : "Drafts stay in this tab while you write."}</small></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b>{entry.title}</b><small>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => void remove(entry)} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div></section>;
+  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button type="button" className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{!selected && <><div className="journal-paths" aria-label="Choose a reflection style">{prompts.map((choice) => <button type="button" key={choice.id} className={`journal-path ${selectedPath === choice.id ? "selected" : ""}`} onClick={() => choosePrompt(choice.id)}>{choice.label}</button>)}</div><div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button type="button" onClick={() => choosePrompt(prompts[Math.floor(Math.random() * prompts.length)].id)}>Another prompt <ArrowRight size={12} /></button></div></>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div><small className="draft-status">{draftReadyKey === draftKey && (title || content) ? "Draft saved in this browser tab." : "Drafts stay in this tab while you write."}</small></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b>{entry.title}</b><small>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => setConfirmation({ title: "Delete this reflection?", message: "This private journal entry will be permanently deleted. This cannot be undone.", confirmLabel: "Delete reflection", onConfirm: () => void remove(entry) })} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div><ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} /></section>;
 }
 
 function SettingsPage({ profile, session }: { profile: Profile; session: Session }) {
@@ -1237,6 +1358,7 @@ function AdminPortal() {
   const [filterSchool, setFilterSchool] = useState("all");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [period, setPeriod] = useState(30);
   const [report, setReport] = useState(false);
   const schools = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
@@ -1358,10 +1480,10 @@ function AdminPortal() {
             <label>Limit to email <span>(optional)</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="professional@example.com" /></label>
             <button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Generate invite code"} <Plus size={15} /></button>
           </form>
-          <div className="invite-list">{invitations.slice(0, 5).map((invite) => <div className="invite-row" key={invite.id}><div><b>{invite.label}</b><code>{invite.code}</code></div>{invite.used_at ? <span className="invite-used">USED</span> : <button className="icon-button" onClick={() => void revokeInvite(invite.id)} title="Revoke code"><X size={14} /></button>}</div>)}{!invitations.length && <div className="subtle-empty">No psychologist invitations yet.</div>}</div>
+          <div className="invite-list">{invitations.slice(0, 5).map((invite) => <div className="invite-row" key={invite.id}><div><b>{invite.label}</b><code>{invite.code}</code></div>{invite.used_at ? <span className="invite-used">USED</span> : <button className="icon-button" onClick={() => setConfirmation({ title: "Revoke this invitation?", message: "This one-time code will no longer work. This cannot be undone.", confirmLabel: "Revoke code", onConfirm: () => void revokeInvite(invite.id) })} title="Revoke code"><X size={14} /></button>}</div>)}{!invitations.length && <div className="subtle-empty">No psychologist invitations yet.</div>}</div>
           <div className="psychologist-roster">
             <span className="form-caption">VERIFIED PROFESSIONALS · {profiles.filter((person) => person.role === "psychologist").length}</span>
-            {profiles.filter((person) => person.role === "psychologist").map((person) => <div className="invite-row" key={person.id}><div><b>{person.display_name}</b><small>{person.school || "Verified professional"}</small></div><button className="soft-button danger-action" onClick={() => { if (window.confirm(`Remove psychologist access for ${person.display_name}?`)) void changeRole(person, "student"); }}>Revoke</button></div>)}
+            {profiles.filter((person) => person.role === "psychologist").map((person) => <div className="invite-row" key={person.id}><div><b>{person.display_name}</b><small>{person.school || "Verified professional"}</small></div><button className="soft-button danger-action" onClick={() => setConfirmation({ title: "Revoke psychologist access?", message: `${person.display_name} will lose verified psychologist access.`, confirmLabel: "Revoke access", onConfirm: () => void changeRole(person, "student") })}>Revoke</button></div>)}
             {!profiles.some((person) => person.role === "psychologist") && <div className="subtle-empty">No verified psychologists yet.</div>}
           </div>
         </section>
@@ -1372,6 +1494,7 @@ function AdminPortal() {
       </section>
       <AdminGroupManager profiles={profiles} onNotice={setMessage} />
       <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Anonymous school-level results suppress groups smaller than five participants.</p>
+      <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
     </section>
   );
 }
@@ -1383,6 +1506,7 @@ function AdminGroupManager({ profiles, onNotice }: { profiles: Profile[]; onNoti
   const [newMember, setNewMember] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
 
   const loadGroups = useCallback(async () => {
     const { data, error } = await supabase!.from("conversations").select("*").in("kind", ["group", "anonymous"]).order("created_at", { ascending: false });
@@ -1458,19 +1582,19 @@ function AdminGroupManager({ profiles, onNotice }: { profiles: Profile[]; onNoti
     setBusy(false);
   }
   async function removeMember(userId: string) {
-    if (!selected || !window.confirm("Remove this member from the selected circle?")) return;
+    if (!selected) return;
     const { error } = await supabase!.from("conversation_members").delete().eq("conversation_id", selected.id).eq("user_id", userId);
     if (error) onNotice(error.message);
     else await loadMembers(selected);
   }
   async function clearMessages() {
-    if (!selected || !window.confirm("Delete all messages in this circle? This cannot be undone.")) return;
+    if (!selected) return;
     const { error } = await supabase!.from("messages").delete().eq("conversation_id", selected.id);
     if (error) onNotice(error.message);
     else onNotice("Messages deleted from this circle.");
   }
   async function deleteGroup() {
-    if (!selected || selected.kind === "anonymous" || !window.confirm(`Permanently delete "${selected.title}" and its messages?`)) return;
+    if (!selected || selected.kind === "anonymous") return;
     const { error } = await supabase!.from("conversations").delete().eq("id", selected.id);
     if (error) onNotice(error.message);
     else { setSelected(null); setMembers([]); await loadGroups(); }
@@ -1492,15 +1616,16 @@ function AdminGroupManager({ profiles, onNotice }: { profiles: Profile[]; onNoti
         {selected ? (
           <div className="group-admin-details">
             <div className="group-title-edit"><input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} maxLength={70} aria-label="Group name" readOnly={selected.kind === "anonymous"} />{selected.kind !== "anonymous" && <button className="soft-button" onClick={() => void saveTitle()}>Save name</button>}</div>
-            <div className="group-admin-actions"><span className="form-caption">{members.length} MEMBERS</span><button className="soft-button danger-action" onClick={() => void clearMessages()}>Clear messages</button>{selected.kind !== "anonymous" && <button className="soft-button danger-action" onClick={() => void deleteGroup()}>Delete group</button>}</div>
+            <div className="group-admin-actions"><span className="form-caption">{members.length} MEMBERS</span><button className="soft-button danger-action" onClick={() => setConfirmation({ title: "Delete all messages?", message: "Every message in this circle will be permanently deleted.", confirmLabel: "Delete messages", onConfirm: () => void clearMessages() })}>Clear messages</button>{selected.kind !== "anonymous" && <button className="soft-button danger-action" onClick={() => setConfirmation({ title: "Delete this group?", message: `“${selected.title ?? "Support group"}” and all its messages will be permanently deleted.`, confirmLabel: "Delete group", onConfirm: () => void deleteGroup() })}>Delete group</button>}</div>
             <div className="group-add-member"><select value={newMember} onChange={(event) => setNewMember(event.target.value)} aria-label="Add a member"><option value="">Select a community member</option>{profiles.filter((person) => !members.some((member) => member.user_id === person.id)).map((person) => <option key={person.id} value={person.id}>{person.display_name}</option>)}</select><button className="soft-button" disabled={!newMember || busy} onClick={() => void addMember()}><Plus size={13} /> Add</button></div>
             <div className="group-member-list">{members.map((member) => {
               const person = profiles.find((item) => item.id === member.user_id);
               const label = selected.kind === "anonymous" ? member.display_name || "Quiet friend" : person?.display_name || "Community member";
-              return <div className="group-member-row" key={member.user_id}><span className="avatar avatar-mini">{initials(label)}</span><span>{label}{selected.kind !== "anonymous" && person?.role === "psychologist" && <small> · Psychologist</small>}</span><button className="icon-button" onClick={() => void removeMember(member.user_id)} aria-label={`Remove ${label}`}><X size={14} /></button></div>;
+              return <div className="group-member-row" key={member.user_id}><span className="avatar avatar-mini">{initials(label)}</span><span>{label}{selected.kind !== "anonymous" && person?.role === "psychologist" && <small> · Psychologist</small>}</span><button className="icon-button" onClick={() => setConfirmation({ title: "Remove this member?", message: `${label} will no longer have access to this circle.`, confirmLabel: "Remove member", onConfirm: () => void removeMember(member.user_id) })} aria-label={`Remove ${label}`}><X size={14} /></button></div>;
             })}</div>
           </div>
         ) : <div className="group-admin-placeholder">Choose a group to review its members or moderate its messages.</div>}
+        <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
       </div>
     </section>
   );

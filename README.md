@@ -5,7 +5,7 @@ GWIZA APP is a peer-support space for its community. The web client is a respons
 ## Run the web app
 
 1. Add your Supabase project URL and **anon/public** key to the root `.env.local` file. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side; never add a `VITE_` prefix to it.
-2. Run the migrations in `supabase/migrations/` in filename order in the Supabase SQL editor. If migrations 001 and 002 are already applied, run `202611300003_message_interactions.sql` next. It enables the messaging actions and privacy-preserving read receipts, grants the database permissions required by signed-in clients, and adds a service-role-only admin promotion function.
+2. Run the migrations in `supabase/migrations/` in filename order in the Supabase SQL editor. If migrations 001 and 002 are already applied, run `202611300003_message_interactions.sql` next. Then run `202611300004_group_management.sql`; it fixes group-membership policy recursion and creates groups with their members in one transaction.
 3. Set `SUPABASE_SERVICE_ROLE_KEY` and `ADMIN_PASSWORD` in `.env.local`, then run `npm run bootstrap:admin`. This creates or provisions the administrator account using Supabase Auth. The script resets that account's password to `ADMIN_PASSWORD`; change it after the first sign-in.
 4. Run `npm run dev` and open the local address Vite prints.
 

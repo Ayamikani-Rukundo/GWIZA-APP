@@ -12,7 +12,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 type Role = "student" | "teacher" | "parent" | "other" | "psychologist";
 type Profile = { id: string; display_name: string; role: Role | "admin"; school: string | null; avatar_url: string | null };
-type Chat = { id: string; title: string | null; kind: "direct" | "group" | "anonymous"; created_at: string };
+type Chat = { id: string; title: string | null; kind: "direct" | "group" | "anonymous"; created_at: string; created_by?: string | null };
 type Message = {
   id: string;
   sender_id: string | null;
@@ -256,6 +256,31 @@ function Field({ label, styles, ...props }: { label: string; styles: ReturnType<
   return <View style={styles.field}>{label ? <Text style={styles.label}>{label}</Text> : null}<TextInput {...props} style={styles.input} placeholderTextColor={colorsMuted} autoCapitalize={props.autoCapitalize ?? "sentences"} /></View>;
 }
 
+function MobileConfirmDialog({ visible, title, message, confirmLabel, styles, onCancel, onConfirm }: {
+  visible: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  styles: ReturnType<typeof makeStyles>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard} accessibilityRole="alert">
+          <Text style={styles.sectionTitle}>{title}</Text>
+          <Text style={styles.smallMuted}>{message}</Text>
+          <View style={styles.modalActions}>
+            <Pressable style={styles.softButton} onPress={onCancel}><Text style={styles.softButtonText}>Cancel</Text></Pressable>
+            <Pressable style={styles.dangerButton} onPress={onConfirm}><Text style={styles.dangerButtonText}>{confirmLabel}</Text></Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function MobileMessages({ backend: client, profile, styles, colors, homeVersion, onChatOpenChange, onError }: { backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; colors: Palette; homeVersion: number; onChatOpenChange: (open: boolean) => void; onError: (message: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [people, setPeople] = useState<{ id: string; display_name: string; role: string }[]>([]);
@@ -277,10 +302,15 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   const [showGroup, setShowGroup] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupPeople, setGroupPeople] = useState<string[]>([]);
+  const [actionChat, setActionChat] = useState<Chat | null>(null);
+  const [confirmDeleteChat, setConfirmDeleteChat] = useState<Chat | null>(null);
+  const [confirmDeleteMessageId, setConfirmDeleteMessageId] = useState("");
   const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
   const paneOpacity = useRef(new Animated.Value(0)).current;
   const paneOffset = useRef(new Animated.Value(7)).current;
   const messageScroll = useRef<ScrollViewInstance | null>(null);
+  const busyRef = useRef(false);
+  const suppressChatOpen = useRef(false);
   const shouldStickToBottom = useRef(true);
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   const draftKey = active ? `gwiza-chat-draft-${profile.id}-${active.id}` : null;
@@ -357,7 +387,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       if (memberError) onError(memberError.message);
       const ids = (memberData ?? []).map((item) => item.conversation_id as string);
       if (ids.length) {
-        const { data, error } = await client.from("conversations").select("id,title,kind,created_at").in("id", ids).order("created_at", { ascending: false });
+        const { data, error } = await client.from("conversations").select("id,title,kind,created_at,created_by").in("id", ids).order("created_at", { ascending: false });
         if (error) onError(error.message);
         const partnerNames = new Map((memberData ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
         setChats(((data ?? []) as Chat[]).map((chat) => chat.kind === "direct"
@@ -479,18 +509,34 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   async function createGroup() {
     const name = groupName.trim();
     if (!name) { onError("Give your support circle a name first."); return; }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
-    const { data, error } = await client.from("conversations").insert({ title: name, kind: "group" }).select("id,title,kind,created_at").single();
-    if (error) { onError(error.message); setBusy(false); return; }
-    const members = [profile.id, ...groupPeople].map((user_id) => ({ conversation_id: data.id as string, user_id }));
-    const { error: memberError } = await client.from("conversation_members").insert(members);
-    if (memberError) { onError(memberError.message); setBusy(false); return; }
-    setShowGroup(false);
-    setGroupName("");
-    setGroupPeople([]);
-    await load();
-    setActive(data as Chat);
-    setBusy(false);
+    try {
+      const { data, error } = await client.rpc("create_gwiza_group", {
+        group_title: name,
+        invited_user_ids: groupPeople,
+      });
+      if (error) { onError(error.message); return; }
+      const chat: Chat = {
+        id: data as string,
+        title: name,
+        kind: "group",
+        created_at: new Date().toISOString(),
+        created_by: profile.id,
+      };
+      setShowGroup(false);
+      setGroupName("");
+      setGroupPeople([]);
+      setChats((items) => [chat, ...items.filter((item) => item.id !== chat.id)]);
+      setActive(chat);
+      await load();
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "The group could not be created.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
   async function send() {
     if (!active || !draftReadyKey || draftReadyKey !== draftKey || !draft.trim() || busy) return;
@@ -531,6 +577,15 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     if (error) onError(error.message);
     else setMessages((items) => items.filter((item) => item.id !== messageId));
     setActionMessageId("");
+  }
+  async function deleteChat(chat: Chat) {
+    const { error } = await client.from("conversations").delete().eq("id", chat.id);
+    if (error) onError(error.message);
+    else {
+      if (active?.id === chat.id) setActive(null);
+      setChats((items) => items.filter((item) => item.id !== chat.id));
+      await load();
+    }
   }
   async function forwardMessage(destinationId: string) {
     if (!active || !forwardId || !destinationId) return;
@@ -585,7 +640,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
                 <Pressable style={styles.messageAction} onPress={() => { setReplyTo(message); setActionMessageId(""); }}><Text style={styles.messageActionText}>↩ Reply</Text></Pressable>
                 <Pressable style={styles.messageAction} onPress={() => { setForwardId(message.id); setActionMessageId(""); }}><Text style={styles.messageActionText}>↗ Forward</Text></Pressable>
                 {mayEdit && <Pressable style={styles.messageAction} onPress={() => { setEditId(message.id); setEditDraft(message.body); setActionMessageId(""); }}><Text style={styles.messageActionText}>✎ Edit</Text></Pressable>}
-                {mine && <Pressable style={styles.messageAction} onPress={() => Alert.alert("Delete message?", "This removes it for everyone in this conversation.", [{ text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: () => void deleteMessage(message.id) }])}><Text style={styles.messageActionDanger}>Delete</Text></Pressable>}
+                {mine && <Pressable style={styles.messageAction} onPress={() => { setConfirmDeleteMessageId(message.id); setActionMessageId(""); }}><Text style={styles.messageActionDanger}>Delete</Text></Pressable>}
               </View>}
               {reactionPickerId === message.id && <ScrollView horizontal style={styles.reactionPicker} contentContainerStyle={styles.reactionPickerContent} showsHorizontalScrollIndicator={false}>{messageEmojis.map((emoji) => <Pressable key={emoji} style={styles.emojiButton} onPress={() => void reactTo(message.id, emoji)}><Text style={styles.emojiText}>{emoji}</Text></Pressable>)}</ScrollView>}
             </View>
@@ -601,6 +656,19 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       <Modal visible={Boolean(forwardId)} transparent animationType="fade" onRequestClose={() => setForwardId("")}>
         <View style={styles.modalBackdrop}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Forward message</Text><Text style={styles.smallMuted}>Choose a conversation to share this message with.</Text><ScrollView style={styles.memberList}>{chats.filter((chat) => chat.id !== active.id).map((chat) => <Pressable key={chat.id} style={styles.memberOption} onPress={() => void forwardMessage(chat.id)}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support group")}</Text><Text style={styles.rowArrow}>›</Text></Pressable>)}</ScrollView><Pressable style={styles.softButton} onPress={() => setForwardId("")}><Text style={styles.softButtonText}>Cancel</Text></Pressable></View></View>
       </Modal>
+      <MobileConfirmDialog
+        visible={Boolean(confirmDeleteMessageId)}
+        title="Delete this message?"
+        message="This removes the message for everyone in this conversation. This cannot be undone."
+        confirmLabel="Delete message"
+        styles={styles}
+        onCancel={() => setConfirmDeleteMessageId("")}
+        onConfirm={() => {
+          const messageId = confirmDeleteMessageId;
+          setConfirmDeleteMessageId("");
+          if (messageId) void deleteMessage(messageId);
+        }}
+      />
     </KeyboardAvoidingView>
     </Animated.View>
   );
@@ -612,7 +680,36 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       <View style={styles.sectionHeading}><View><Text style={styles.eyebrow}>YOUR SUPPORT SPACE</Text><Text style={styles.pageTitle}>Messages</Text></View><Pressable style={styles.smallAction} onPress={() => setShowGroup(true)}><Text style={styles.smallActionText}>＋ Group</Text></Pressable></View>
       <Pressable style={styles.refreshLine} onPress={() => void load(true)}><Text style={styles.smallMuted}>{refreshing ? "Refreshing…" : "Tap to refresh your support circle"}</Text></Pressable>
       <Text style={styles.sectionLabel}>YOUR CONVERSATIONS</Text>
-      {chats.map((chat) => <Pressable style={styles.chatRow} key={chat.id} onPress={() => { setMessages([]); setActive(chat); }}><View style={[styles.chatAvatar, chat.kind === "anonymous" && styles.anonAvatar]}><Text style={styles.chatAvatarText}>{chat.kind === "anonymous" ? "◌" : (chat.title ?? "G").slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      {chats.map((chat) => {
+        const canDelete = chat.kind === "group"
+          ? chat.created_by === profile.id || profile.role === "admin"
+          : chat.kind === "direct" && chat.created_by === profile.id;
+        return (
+          <View style={styles.chatRowWrap} key={chat.id}>
+            <Pressable
+              style={[styles.chatRow, styles.chatRowInside]}
+              onPress={() => {
+                if (suppressChatOpen.current) { suppressChatOpen.current = false; return; }
+                setMessages([]);
+                setActive(chat);
+              }}
+              onLongPress={() => {
+                if (!canDelete) return;
+                suppressChatOpen.current = true;
+                setActionChat(chat);
+                setTimeout(() => { suppressChatOpen.current = false; }, 800);
+              }}
+              delayLongPress={350}
+              accessibilityHint={canDelete ? "Long press for conversation actions" : undefined}
+            >
+              <View style={[styles.chatAvatar, chat.kind === "anonymous" && styles.anonAvatar]}><Text style={styles.chatAvatarText}>{chat.kind === "anonymous" ? "◌" : (chat.title ?? "G").slice(0, 1).toUpperCase()}</Text></View>
+              <View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View>
+              <Text style={styles.rowArrow}>›</Text>
+            </Pressable>
+            {canDelete && <Pressable style={styles.chatRowMore} onPress={() => setActionChat(chat)} accessibilityRole="button" accessibilityLabel="Conversation actions"><Text style={styles.messageMore}>···</Text></Pressable>}
+          </View>
+        );
+      })}
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
       <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY</Text>
       {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "GWIZA community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
@@ -633,6 +730,32 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
         </View>
       </View>
     </Modal>
+    <Modal visible={Boolean(actionChat)} transparent animationType="fade" onRequestClose={() => setActionChat(null)}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <Text style={styles.sectionTitle}>Conversation actions</Text>
+          <Text style={styles.smallMuted}>{actionChat?.title ?? "Support conversation"}</Text>
+          <Pressable style={styles.dangerButton} onPress={() => {
+            setConfirmDeleteChat(actionChat);
+            setActionChat(null);
+          }}><Text style={styles.dangerButtonText}>Delete chat</Text></Pressable>
+          <Pressable style={styles.softButton} onPress={() => setActionChat(null)}><Text style={styles.softButtonText}>Cancel</Text></Pressable>
+        </View>
+      </View>
+    </Modal>
+    <MobileConfirmDialog
+      visible={Boolean(confirmDeleteChat)}
+      title="Delete this chat?"
+      message="This permanently deletes the conversation and its messages for everyone. This cannot be undone."
+      confirmLabel="Delete chat"
+      styles={styles}
+      onCancel={() => setConfirmDeleteChat(null)}
+      onConfirm={() => {
+        const chat = confirmDeleteChat;
+        setConfirmDeleteChat(null);
+        if (chat) void deleteChat(chat);
+      }}
+    />
     </>
   );
 }
@@ -950,7 +1073,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   page: { flex: 1, backgroundColor: c.background }, pageContent: { padding: 13, paddingBottom: 20 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
   eyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.1 }, pageTitle: { marginTop: 6, color: c.ink, fontSize: 28, fontWeight: "700", letterSpacing: -.8 }, sectionTitle: { color: c.ink, fontSize: 15, fontWeight: "700" }, bodyText: { marginTop: 5, marginBottom: 10, color: c.muted, fontSize: 12, lineHeight: 18 },
   smallMuted: { color: c.muted, fontSize: 10 }, sectionLabel: { marginTop: 12, marginBottom: 7, color: c.muted, fontSize: 9, fontWeight: "800", letterSpacing: .9 }, smallAction: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, backgroundColor: c.greenSoft }, smallActionText: { color: c.greenDark, fontSize: 11, fontWeight: "700" },
-  refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 55, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
+  refreshLine: { alignSelf: "flex-start", marginBottom: 9, paddingVertical: 3 }, chatRowWrap: { flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, chatRowInside: { flex: 1, borderBottomWidth: 0 }, chatRowMore: { width: 35, height: 45, alignItems: "center", justifyContent: "center" }, chatRow: { flexDirection: "row", alignItems: "center", minHeight: 55, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
   chatAvatar: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: c.greenSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.greenDark, fontSize: 13, fontWeight: "700" },
   chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 12, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
   personAvatarWrap: { position: "relative" }, personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, onlineDot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#51b975" }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
@@ -976,5 +1099,5 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   journalPaths: { flexDirection: "row", flexWrap: "wrap", gap: 5, marginTop: 11 }, journalPath: { minHeight: 32, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, journalPathActive: { borderColor: c.green, backgroundColor: c.greenSoft }, journalPathText: { color: c.muted, fontSize: 9, fontWeight: "600" },
   journalInput: { minHeight: 130, marginTop: 8, textAlignVertical: "top" }, privateText: { marginTop: 9, color: c.muted, fontSize: 10 }, wordCount: { marginTop: 5, color: c.muted2, fontSize: 9 }, entryRow: { flexDirection: "row", alignItems: "center", minHeight: 60, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, entryDate: { marginTop: 4, color: c.muted2, fontSize: 9 },
   profileAvatar: { width: 53, height: 53, alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 9, borderRadius: 27, backgroundColor: c.greenSoft }, profilePhoto: { width: 53, height: 53 }, profileInitial: { color: c.greenDark, fontSize: 20, fontWeight: "700" }, nameHeading: { marginTop: 8 }, fieldGap: { marginTop: 15 }, readOnly: { color: c.muted }, softButton: { minHeight: 38, alignItems: "center", justifyContent: "center", marginTop: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line }, softButtonText: { color: c.ink, fontSize: 10, fontWeight: "600" }, signOutButton: { minHeight: 40, alignItems: "center", justifyContent: "center", marginTop: 13, borderRadius: 8, borderWidth: 1, borderColor: c.line }, signOutText: { color: c.danger, fontSize: 10, fontWeight: "700" },
-  modalBackdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 18, backgroundColor: "rgba(0,0,0,0.42)" }, modalCard: { width: "100%", maxHeight: "85%", padding: 16, borderRadius: 13, backgroundColor: c.surface }, memberList: { maxHeight: 220, marginTop: 4 }, memberOption: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 39, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, memberCheck: { width: 17, height: 17, borderWidth: 1, borderColor: c.line, borderRadius: 4, color: c.green, textAlign: "center", fontSize: 12 }, memberCheckOn: { borderColor: c.green, backgroundColor: c.greenSoft }, modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 13 },
+  modalBackdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 18, backgroundColor: "rgba(0,0,0,0.42)" }, modalCard: { width: "100%", maxHeight: "85%", padding: 16, borderRadius: 13, backgroundColor: c.surface }, memberList: { maxHeight: 220, marginTop: 4 }, memberOption: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 39, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, memberCheck: { width: 17, height: 17, borderWidth: 1, borderColor: c.line, borderRadius: 4, color: c.green, textAlign: "center", fontSize: 12 }, memberCheckOn: { borderColor: c.green, backgroundColor: c.greenSoft }, modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 13 }, dangerButton: { minHeight: 40, alignItems: "center", justifyContent: "center", marginTop: 8, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.danger }, dangerButtonText: { color: "#fff", fontSize: 10, fontWeight: "700" },
 });
