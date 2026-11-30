@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
 import Constants from "expo-constants";
@@ -56,6 +56,19 @@ export default function App() {
   const [homeVersion, setHomeVersion] = useState(0);
   const [dark, setDark] = useState(false);
   const [error, setError] = useState("");
+  const screenOpacity = useRef(new Animated.Value(0)).current;
+  const screenOffset = useRef(new Animated.Value(7)).current;
+
+  useEffect(() => {
+    screenOpacity.setValue(0);
+    screenOffset.setValue(7);
+    const transition = Animated.parallel([
+      Animated.timing(screenOpacity, { toValue: 1, duration: 190, useNativeDriver: true }),
+      Animated.timing(screenOffset, { toValue: 0, duration: 190, useNativeDriver: true }),
+    ]);
+    transition.start();
+    return () => transition.stop();
+  }, [screen, screenOffset, screenOpacity]);
 
   useEffect(() => {
     let active = true;
@@ -80,11 +93,28 @@ export default function App() {
 
   useEffect(() => {
     if (!backend || !session) { setProfile(null); return; }
+    let active = true;
     void backend.from("profiles").select("id,display_name,role,school,avatar_url").eq("id", session.user.id).single()
       .then(({ data, error: profileError }) => {
+        if (!active) return;
         if (profileError) setError(profileError.message);
         else setProfile(data as Profile);
       });
+    const channel = backend.channel(`mobile-profile-live-${session.user.id}`)
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${session.user.id}`,
+      }, (payload) => {
+        if (active) setProfile(payload.new as Profile);
+      })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setError("Live profile updates are temporarily unavailable.");
+        }
+      });
+    return () => {
+      active = false;
+      void backend.removeChannel(channel);
+    };
   }, [session]);
 
   const colors = dark ? night : day;
@@ -118,10 +148,12 @@ export default function App() {
             </View>
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
             <View style={styles.screen}>
-              {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onError={setError} />}
-              {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
-              {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
-              {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
+              <Animated.View style={{ flex: 1, opacity: screenOpacity, transform: [{ translateY: screenOffset }] }}>
+                {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onError={setError} />}
+                {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
+                {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
+                {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
+              </Animated.View>
             </View>
             <View style={styles.bottomBar}>
               {([
@@ -244,6 +276,8 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   const [showGroup, setShowGroup] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupPeople, setGroupPeople] = useState<string[]>([]);
+  const paneOpacity = useRef(new Animated.Value(0)).current;
+  const paneOffset = useRef(new Animated.Value(7)).current;
   const messageEmojis = ["👍", "❤️", "😂", "😮", "😢", "🙏", "✨", "🎉", "💚", "🤗", "😔", "👏"];
   const draftKey = active ? `gwiza-chat-draft-${profile.id}-${active.id}` : null;
   const [draftReadyKey, setDraftReadyKey] = useState("");
@@ -278,25 +312,66 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     setReactionPickerId("");
     setShowEmojiPicker(false);
   }, [homeVersion]);
-  async function load() {
-    setRefreshing(true);
-    const { data: memberData, error: memberError } = await client.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
-    if (memberError) onError(memberError.message);
-    const ids = (memberData ?? []).map((item) => item.conversation_id as string);
-    if (ids.length) {
-      const { data, error } = await client.from("conversations").select("id,title,kind,created_at").in("id", ids).order("created_at", { ascending: false });
-      if (error) onError(error.message);
-      const partnerNames = new Map((memberData ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
-      setChats(((data ?? []) as Chat[]).map((chat) => chat.kind === "direct"
-        ? { ...chat, title: partnerNames.get(chat.id) ?? chat.title }
-        : chat));
-    } else setChats([]);
-    const { data: peopleData, error: peopleError } = await client.from("profiles").select("id,display_name,role").neq("id", profile.id).order("display_name").limit(30);
-    if (peopleError) onError(peopleError.message);
-    else setPeople((peopleData ?? []) as typeof people);
-    setRefreshing(false);
-  }
-  useEffect(() => { void load(); }, [profile.id]);
+  useEffect(() => {
+    paneOpacity.setValue(0);
+    paneOffset.setValue(7);
+    const transition = Animated.parallel([
+      Animated.timing(paneOpacity, { toValue: 1, duration: 170, useNativeDriver: true }),
+      Animated.timing(paneOffset, { toValue: 0, duration: 170, useNativeDriver: true }),
+    ]);
+    transition.start();
+    return () => transition.stop();
+  }, [active?.id, paneOffset, paneOpacity]);
+  const load = useCallback(async (showRefreshing = false) => {
+    if (showRefreshing) setRefreshing(true);
+    try {
+      const { data: memberData, error: memberError } = await client.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
+      if (memberError) onError(memberError.message);
+      const ids = (memberData ?? []).map((item) => item.conversation_id as string);
+      if (ids.length) {
+        const { data, error } = await client.from("conversations").select("id,title,kind,created_at").in("id", ids).order("created_at", { ascending: false });
+        if (error) onError(error.message);
+        const partnerNames = new Map((memberData ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
+        setChats(((data ?? []) as Chat[]).map((chat) => chat.kind === "direct"
+          ? { ...chat, title: partnerNames.get(chat.id) ?? chat.title }
+          : chat));
+      } else setChats([]);
+      const { data: peopleData, error: peopleError } = await client.from("profiles").select("id,display_name,role").neq("id", profile.id).order("display_name").limit(30);
+      if (peopleError) onError(peopleError.message);
+      else setPeople((peopleData ?? []) as typeof people);
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "The community list could not be refreshed.");
+    } finally {
+      if (showRefreshing) setRefreshing(false);
+    }
+  }, [client, onError, profile.id]);
+  useEffect(() => { void load(true); }, [load]);
+  useEffect(() => {
+    let active = true;
+    let refreshTimeout: ReturnType<typeof setTimeout>;
+    const scheduleLoad = () => {
+      clearTimeout(refreshTimeout);
+      refreshTimeout = setTimeout(() => { if (active) void load(); }, 180);
+    };
+    const channel = client.channel(`mobile-workspace-data-${profile.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, scheduleLoad)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "conversation_members", filter: `user_id=eq.${profile.id}`,
+      }, scheduleLoad)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, scheduleLoad)
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          onError("Live community updates are temporarily unavailable; this view will keep checking.");
+        }
+      });
+    const fallbackTimer = setInterval(() => { if (active) void load(); }, 45000);
+    return () => {
+      active = false;
+      clearTimeout(refreshTimeout);
+      clearInterval(fallbackTimer);
+      void client.removeChannel(channel);
+    };
+  }, [client, load, onError, profile.id]);
 
   async function refreshInteractions(conversationId: string) {
     const [reactionResult, deliveryResult, ownedResult] = await Promise.all([
@@ -325,16 +400,18 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   useEffect(() => {
     if (!active) return;
     let alive = true;
+    let realtimeUnavailable = false;
     const fields = "id,sender_id,sender_alias,body,created_at,edited_at,is_forwarded,reply_to_id";
-    void client.from("messages").select(fields).eq("conversation_id", active.id).order("created_at", { ascending: true }).limit(200)
-      .then(async ({ data, error }) => {
-        if (!alive) return;
-        if (error) onError(error.message);
-        else {
-          setMessages((data ?? []) as Message[]);
-          await markConversationRead(active.id);
-        }
-      });
+    const refreshMessages = async () => {
+      const { data, error } = await client.from("messages").select(fields).eq("conversation_id", active.id).order("created_at", { ascending: true }).limit(200);
+      if (!alive) return;
+      if (error) onError(`Messages could not be refreshed: ${error.message}`);
+      else {
+        setMessages((data ?? []) as Message[]);
+        await markConversationRead(active.id);
+      }
+    };
+    void refreshMessages();
     const channel = client.channel(`mobile-chat-${active.id}`).on("postgres_changes", {
       event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${active.id}`,
     }, (payload) => {
@@ -351,8 +428,17 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     }, (payload) => {
       const removedId = (payload.old as { id?: string }).id;
       if (removedId) setMessages((items) => items.filter((item) => item.id !== removedId));
-    }).subscribe();
-    const interactionTimer = setInterval(() => { void refreshInteractions(active.id); }, 8000);
+    }).subscribe((status) => {
+      if (status === "SUBSCRIBED") realtimeUnavailable = false;
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        realtimeUnavailable = true;
+        if (alive) onError("Live chat updates are reconnecting; messages will refresh periodically.");
+      }
+    });
+    const interactionTimer = setInterval(() => {
+      void refreshInteractions(active.id);
+      if (realtimeUnavailable) void refreshMessages();
+    }, 8000);
     return () => { alive = false; clearInterval(interactionTimer); void client.removeChannel(channel); };
   }, [active?.id, active?.kind, profile.id]);
 
@@ -429,6 +515,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   }
 
   if (active) return (
+    <Animated.View style={{ flex: 1, opacity: paneOpacity, transform: [{ translateY: paneOffset }] }}>
     <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous · share at your pace" : "A private, supportive space"}</Text></View></View>
       {active.kind === "anonymous" && <Text style={styles.anonBanner}>🔒 Your name is hidden from other circle members.</Text>}
@@ -474,13 +561,15 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
         <View style={styles.modalBackdrop}><View style={styles.modalCard}><Text style={styles.sectionTitle}>Forward message</Text><Text style={styles.smallMuted}>Choose a conversation to share this message with.</Text><ScrollView style={styles.memberList}>{chats.filter((chat) => chat.id !== active.id).map((chat) => <Pressable key={chat.id} style={styles.memberOption} onPress={() => void forwardMessage(chat.id)}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support group")}</Text><Text style={styles.rowArrow}>›</Text></Pressable>)}</ScrollView><Pressable style={styles.softButton} onPress={() => setForwardId("")}><Text style={styles.softButtonText}>Cancel</Text></Pressable></View></View>
       </Modal>
     </KeyboardAvoidingView>
+    </Animated.View>
   );
 
   return (
     <>
+    <Animated.View style={{ flex: 1, opacity: paneOpacity, transform: [{ translateY: paneOffset }] }}>
     <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
       <View style={styles.sectionHeading}><View><Text style={styles.eyebrow}>YOUR SUPPORT SPACE</Text><Text style={styles.pageTitle}>Messages</Text></View><Pressable style={styles.smallAction} onPress={() => setShowGroup(true)}><Text style={styles.smallActionText}>＋ Group</Text></Pressable></View>
-      <Pressable style={styles.refreshLine} onPress={() => void load()}><Text style={styles.smallMuted}>{refreshing ? "Refreshing…" : "Tap to refresh your support circle"}</Text></Pressable>
+      <Pressable style={styles.refreshLine} onPress={() => void load(true)}><Text style={styles.smallMuted}>{refreshing ? "Refreshing…" : "Tap to refresh your support circle"}</Text></Pressable>
       <Text style={styles.sectionLabel}>YOUR CONVERSATIONS</Text>
       {chats.map((chat) => <Pressable style={styles.chatRow} key={chat.id} onPress={() => { setMessages([]); setActive(chat); }}><View style={[styles.chatAvatar, chat.kind === "anonymous" && styles.anonAvatar]}><Text style={styles.chatAvatarText}>{chat.kind === "anonymous" ? "◌" : (chat.title ?? "G").slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
@@ -488,6 +577,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.role === "psychologist" ? "Verified psychologist" : "GWIZA community member"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
     </ScrollView>
+    </Animated.View>
     <Modal visible={showGroup} transparent animationType="fade" onRequestClose={() => setShowGroup(false)}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalCard}>
@@ -517,13 +607,32 @@ function MobileCheckin({ backend: client, profile, styles, colors }: { backend: 
   const draftKey = `gwiza-checkin-draft-${profile.id}-${new Date().getFullYear()}-${new Date().getMonth() + 1}-${new Date().getDate()}`;
   const [draftReadyKey, setDraftReadyKey] = useState("");
   useEffect(() => {
-    void client.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14).then(({ data, error }) => {
+    let active = true;
+    const loadHistory = async () => {
+      const { data, error } = await client.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14);
+      if (!active) return;
       if (error) { setMessage(error.message); return; }
       const items = (data ?? []) as typeof history;
       setHistory(items);
       setDone(items.some((item) => new Date(item.created_at).toDateString() === new Date().toDateString()));
-    });
-  }, [profile.id]);
+    };
+    void loadHistory();
+    const channel = client.channel(`mobile-checkins-live-${profile.id}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "mood_checkins", filter: `user_id=eq.${profile.id}`,
+      }, () => { void loadHistory(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setMessage("Live check-in updates are temporarily unavailable.");
+        }
+      });
+    const fallbackTimer = setInterval(() => { if (active) void loadHistory(); }, 45000);
+    return () => {
+      active = false;
+      clearInterval(fallbackTimer);
+      void client.removeChannel(channel);
+    };
+  }, [client, profile.id]);
   useEffect(() => {
     let active = true;
     setDraftReadyKey("");
@@ -602,12 +711,30 @@ function MobileJournal({ backend: client, profile, styles, colors, onError }: { 
   ];
   const draftKey = `gwiza-journal-draft-${profile.id}-${editing ?? "new"}`;
   const [draftReadyKey, setDraftReadyKey] = useState("");
-  async function load() {
+  const load = useCallback(async () => {
     const { data, error } = await client.from("diary_entries").select("id,title,content,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(30);
     if (error) onError(error.message);
     else setEntries((data ?? []) as Entry[]);
-  }
-  useEffect(() => { void load(); }, [profile.id]);
+  }, [client, onError, profile.id]);
+  useEffect(() => {
+    let active = true;
+    void load();
+    const channel = client.channel(`mobile-journal-live-${profile.id}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "diary_entries", filter: `user_id=eq.${profile.id}`,
+      }, () => { if (active) void load(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          onError("Live journal updates are temporarily unavailable.");
+        }
+      });
+    const fallbackTimer = setInterval(() => { if (active) void load(); }, 45000);
+    return () => {
+      active = false;
+      clearInterval(fallbackTimer);
+      void client.removeChannel(channel);
+    };
+  }, [client, load, onError, profile.id]);
   useEffect(() => {
     let active = true;
     setDraftReadyKey("");

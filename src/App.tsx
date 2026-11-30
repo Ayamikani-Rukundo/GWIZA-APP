@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, Check,
   CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
@@ -93,18 +93,33 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !session?.user.id) {
+    const client = supabase;
+    if (!client || !session?.user.id) {
       setProfile(null);
       return;
     }
     let active = true;
-    void supabase.from("profiles").select("*").eq("id", session.user.id).single()
+    void client.from("profiles").select("*").eq("id", session.user.id).single()
       .then(({ data, error }) => {
         if (!active) return;
         if (error) setNotice(`Couldn't load your profile: ${error.message}`);
         else setProfile(data as Profile);
       });
-    return () => { active = false; };
+    const channel = client.channel(`profile-live-${session.user.id}`)
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${session.user.id}`,
+      }, (payload) => {
+        if (active) setProfile(payload.new as Profile);
+      })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setNotice("Live profile updates are temporarily unavailable.");
+        }
+      });
+    return () => {
+      active = false;
+      void client.removeChannel(channel);
+    };
   }, [session]);
 
   const toggleTheme = () => setDark((value) => !value);
@@ -374,29 +389,63 @@ function Workspace({
     return () => { void supabase!.removeChannel(channel); };
   }, [profile.id, profile.display_name, onNotice]);
 
-  const refresh = async () => {
+  const refresh = useCallback(async (showLoading = false) => {
     if (!supabase) return;
-    setLoading(true);
-    const { data: memberships, error: memberError } = await supabase.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
-    if (memberError) onNotice(memberError.message);
-    const ids = (memberships ?? []).map((item) => item.conversation_id as string);
-    if (ids.length) {
-      const { data, error } = await supabase.from("conversations").select("*").in("id", ids).order("created_at", { ascending: false });
-      if (error) onNotice(error.message);
-      const partnerNames = new Map((memberships ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
-      setConversations(((data ?? []) as Conversation[]).map((conversation) => conversation.kind === "direct"
-        ? { ...conversation, title: partnerNames.get(conversation.id) ?? conversation.title }
-        : conversation));
-    } else setConversations([]);
-    if (view === "people" || view === "chats") {
-      const { data, error } = await supabase.from("profiles").select("id,display_name,role,school,avatar_url,created_at").neq("id", profile.id).order("display_name").limit(80);
-      if (error) onNotice(error.message);
-      setPeople((data ?? []) as Profile[]);
+    if (showLoading) setLoading(true);
+    try {
+      const { data: memberships, error: memberError } = await supabase.from("conversation_members").select("conversation_id,display_name").eq("user_id", profile.id);
+      if (memberError) onNotice(memberError.message);
+      const ids = (memberships ?? []).map((item) => item.conversation_id as string);
+      if (ids.length) {
+        const { data, error } = await supabase.from("conversations").select("*").in("id", ids).order("created_at", { ascending: false });
+        if (error) onNotice(error.message);
+        const partnerNames = new Map((memberships ?? []).map((item) => [item.conversation_id as string, item.display_name as string | null]));
+        setConversations(((data ?? []) as Conversation[]).map((conversation) => conversation.kind === "direct"
+          ? { ...conversation, title: partnerNames.get(conversation.id) ?? conversation.title }
+          : conversation));
+      } else setConversations([]);
+      if (view === "people" || view === "chats") {
+        const { data, error } = await supabase.from("profiles").select("id,display_name,role,school,avatar_url,created_at").neq("id", profile.id).order("display_name").limit(80);
+        if (error) onNotice(error.message);
+        setPeople((data ?? []) as Profile[]);
+      }
+    } catch (error) {
+      onNotice(`Workspace data could not be refreshed: ${getErrorMessage(error)}`);
+    } finally {
+      if (showLoading) setLoading(false);
     }
-    setLoading(false);
-  };
+  }, [onNotice, profile.id, view]);
 
-  useEffect(() => { void refresh(); }, [profile.id, view]);
+  useEffect(() => { void refresh(true); }, [refresh]);
+
+  useEffect(() => {
+    let active = true;
+    let refreshTimeout = 0;
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimeout);
+      refreshTimeout = window.setTimeout(() => {
+        if (active) void refresh();
+      }, 180);
+    };
+    const channel = supabase!.channel(`workspace-data-${profile.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, scheduleRefresh)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "conversation_members", filter: `user_id=eq.${profile.id}`,
+      }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, scheduleRefresh)
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          onNotice("Live community updates are temporarily unavailable; this view will keep checking.");
+        }
+      });
+    const fallbackTimer = window.setInterval(() => { if (active) void refresh(); }, 45000);
+    return () => {
+      active = false;
+      window.clearTimeout(refreshTimeout);
+      window.clearInterval(fallbackTimer);
+      void supabase!.removeChannel(channel);
+    };
+  }, [onNotice, profile.id, refresh]);
 
   const signOut = async () => {
     const { error } = await supabase!.auth.signOut();
@@ -481,7 +530,7 @@ function Messages({
   loading: boolean;
   active: Conversation | null;
   setActive: (conversation: Conversation | null) => void;
-  refresh: () => Promise<void>;
+  refresh: (showLoading?: boolean) => Promise<void>;
   onNotice: (message: string) => void;
 }) {
   const [search, setSearch] = useState("");
@@ -522,7 +571,7 @@ function Messages({
         <p className="peer-note">Peer support helps us listen to each other. Psychologists can offer professional care.</p>
       </section>
       {active ? <ChatWindow key={active.id} profile={profile} conversation={active} conversations={conversations} onBack={() => setActive(null)} /> : (
-        <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><span className="eyebrow">A LITTLE SPACE, JUST FOR YOU</span><h2>Start with a hello.<br /><span>Or just listen.</span></h2><p>Choose a conversation or reach out to someone from your community. Your words are yours to share.</p><button className="soft-button" onClick={() => void refresh()}><Compass size={15} /> Refresh conversations</button><div className="chat-tip"><ShieldCheck size={15} /><span>Take your time. You never have to share more than feels right.</span></div></section>
+        <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><span className="eyebrow">A LITTLE SPACE, JUST FOR YOU</span><h2>Start with a hello.<br /><span>Or just listen.</span></h2><p>Choose a conversation or reach out to someone from your community. Your words are yours to share.</p><button className="soft-button" onClick={() => void refresh(true)}><Compass size={15} /> Refresh conversations</button><div className="chat-tip"><ShieldCheck size={15} /><span>Take your time. You never have to share more than feels right.</span></div></section>
       )}
       {showNewGroup && <NewGroup people={people} onClose={() => setShowNewGroup(false)} onCreated={(conversation) => { setShowNewGroup(false); setActive(conversation); void refresh(); }} onNotice={onNotice} />}
     </div>
@@ -652,7 +701,14 @@ function ChatWindow({
       setLoading(false);
       if (!error) await markRead();
     };
+    const refreshMessages = async () => {
+      const { data, error } = await supabase!.from("messages").select(messageFields).eq("conversation_id", conversation.id).order("created_at", { ascending: true }).limit(200);
+      if (!active) return;
+      if (error) setErrorText(`Messages could not be refreshed: ${error.message}`);
+      else setMessages((data ?? []) as unknown as ChatMessage[]);
+    };
     void load();
+    let realtimeUnavailable = false;
     const channel = supabase!.channel(`chat-${conversation.id}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${conversation.id}` }, (payload) => {
         const nextMessage = payload.new as ChatMessage;
@@ -668,9 +724,16 @@ function ChatWindow({
         if (removedId) setMessages((current) => current.filter((message) => message.id !== removedId));
       })
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setErrorText("Live chat updates are temporarily unavailable. The conversation will still refresh.");
+        if (status === "SUBSCRIBED") realtimeUnavailable = false;
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          realtimeUnavailable = true;
+          if (active) setErrorText("Live chat updates are reconnecting; messages will refresh periodically.");
+        }
       });
-    const refreshTimer = window.setInterval(() => { void refreshFeatures(); }, 8000);
+    const refreshTimer = window.setInterval(() => {
+      void refreshFeatures();
+      if (realtimeUnavailable) void refreshMessages();
+    }, 8000);
     return () => {
       active = false;
       window.clearInterval(refreshTimer);
@@ -918,13 +981,32 @@ function CheckIn({ profile }: { profile: Profile }) {
   const draftKey = `gwiza:checkin-draft:${profile.id}:${dateKey(new Date())}`;
   const [draftReadyKey, setDraftReadyKey] = useState("");
   useEffect(() => {
-    void supabase!.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14).then(({ data, error }) => {
+    let active = true;
+    const loadHistory = async () => {
+      const { data, error } = await supabase!.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14);
+      if (!active) return;
       if (error) { setMessage(error.message); return; }
       const entries = (data ?? []) as { score: number; created_at: string }[];
       setHistory(entries);
       setDoneToday(entries.some((entry) => new Date(entry.created_at).toDateString() === new Date().toDateString()));
       setStreak(calculateCheckinStreak(entries));
-    });
+    };
+    void loadHistory();
+    const channel = supabase!.channel(`checkins-live-${profile.id}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "mood_checkins", filter: `user_id=eq.${profile.id}`,
+      }, () => { void loadHistory(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setMessage("Live check-in updates are temporarily unavailable.");
+        }
+      });
+    const fallbackTimer = window.setInterval(() => { if (active) void loadHistory(); }, 45000);
+    return () => {
+      active = false;
+      window.clearInterval(fallbackTimer);
+      void supabase!.removeChannel(channel);
+    };
   }, [profile.id]);
   useEffect(() => {
     setDraftReadyKey("");
@@ -999,7 +1081,25 @@ function Journal({ profile }: { profile: Profile }) {
     if (error) setMessage(error.message);
     else setEntries((data ?? []) as Entry[]);
   }
-  useEffect(() => { void load(); }, [profile.id]);
+  useEffect(() => {
+    let active = true;
+    void load();
+    const channel = supabase!.channel(`journal-live-${profile.id}`)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "diary_entries", filter: `user_id=eq.${profile.id}`,
+      }, () => { if (active) void load(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setMessage("Live journal updates are temporarily unavailable.");
+        }
+      });
+    const fallbackTimer = window.setInterval(() => { if (active) void load(); }, 45000);
+    return () => {
+      active = false;
+      window.clearInterval(fallbackTimer);
+      void supabase!.removeChannel(channel);
+    };
+  }, [profile.id]);
   useEffect(() => {
     setDraftReadyKey("");
     try {
@@ -1111,7 +1211,6 @@ function SettingsPage({ profile, session }: { profile: Profile; session: Session
     const { error } = await supabase!.from("profiles").update({ avatar_url: data.publicUrl }).eq("id", profile.id);
     setMessage(error ? error.message : "Profile photo updated.");
     setAvatarBusy(false);
-    if (!error) window.location.reload();
   }
   async function redeem() {
     const { error } = await supabase!.rpc("redeem_psychologist_invite", { invite_code: invitation.trim() });
@@ -1157,20 +1256,41 @@ function AdminPortal() {
       return `${pieColors[index]} ${start}deg ${pieStart}deg`;
     }).join(", ")})`
     : "conic-gradient(var(--line) 0deg 360deg)";
-  async function load() {
-    const [{ data: inviteData, error: inviteError }, { data: profileData, error: profileError }, { data: moodData, error: moodError }] = await Promise.all([
-      supabase!.from("psychologist_invites").select("id,code,label,used_at,created_at").order("created_at", { ascending: false }),
-      supabase!.from("profiles").select("id,display_name,role,school,avatar_url,created_at").order("created_at", { ascending: false }).limit(1000),
-      supabase!.rpc("admin_school_mood_summary", { days_back: period }),
-    ]);
-    if (inviteError) setMessage(inviteError.message);
-    else setInvitations((inviteData ?? []) as typeof invitations);
-    if (profileError) setMessage(profileError.message);
-    else setProfiles((profileData ?? []) as Profile[]);
-    if (moodError) setMessage(moodError.message);
-    else setMoods((moodData ?? []) as typeof moods);
-  }
-  useEffect(() => { void load(); }, [period]);
+  const load = useCallback(async () => {
+    try {
+      const [{ data: inviteData, error: inviteError }, { data: profileData, error: profileError }, { data: moodData, error: moodError }] = await Promise.all([
+        supabase!.from("psychologist_invites").select("id,code,label,used_at,created_at").order("created_at", { ascending: false }),
+        supabase!.from("profiles").select("id,display_name,role,school,avatar_url,created_at").order("created_at", { ascending: false }).limit(1000),
+        supabase!.rpc("admin_school_mood_summary", { days_back: period }),
+      ]);
+      if (inviteError) setMessage(inviteError.message);
+      else setInvitations((inviteData ?? []) as typeof invitations);
+      if (profileError) setMessage(profileError.message);
+      else setProfiles((profileData ?? []) as Profile[]);
+      if (moodError) setMessage(moodError.message);
+      else setMoods((moodData ?? []) as typeof moods);
+    } catch (error) {
+      setMessage(`Administrator data could not be refreshed: ${getErrorMessage(error)}`);
+    }
+  }, [period]);
+  useEffect(() => {
+    void load();
+    let active = true;
+    const channel = supabase!.channel("admin-live-updates")
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, () => { if (active) void load(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "psychologist_invites" }, () => { if (active) void load(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setMessage("Live administrator updates are temporarily unavailable; reports will refresh periodically.");
+        }
+      });
+    const fallbackTimer = window.setInterval(() => { if (active) void load(); }, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(fallbackTimer);
+      void supabase!.removeChannel(channel);
+    };
+  }, [load]);
   async function createInvite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -1264,18 +1384,61 @@ function AdminGroupManager({ profiles, onNotice }: { profiles: Profile[]; onNoti
   const [newTitle, setNewTitle] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function loadGroups() {
+  const loadGroups = useCallback(async () => {
     const { data, error } = await supabase!.from("conversations").select("*").in("kind", ["group", "anonymous"]).order("created_at", { ascending: false });
     if (error) onNotice(error.message);
-    else setGroups((data ?? []) as Conversation[]);
-  }
-  async function loadMembers(group: Conversation) {
+    else {
+      const nextGroups = (data ?? []) as Conversation[];
+      setGroups(nextGroups);
+      setSelected((current) => {
+        if (!current) return current;
+        const latest = nextGroups.find((group) => group.id === current.id);
+        if (!latest) return null;
+        return latest.title === current.title ? current : latest;
+      });
+    }
+  }, [onNotice]);
+  const loadMembers = useCallback(async (group: Conversation) => {
     const { data, error } = await supabase!.from("conversation_members").select("user_id,display_name").eq("conversation_id", group.id);
     if (error) onNotice(error.message);
     else setMembers((data ?? []) as typeof members);
-  }
-  useEffect(() => { void loadGroups(); }, []);
-  useEffect(() => { if (selected) { setNewTitle(selected.title ?? ""); void loadMembers(selected); } }, [selected?.id]);
+  }, [onNotice]);
+  useEffect(() => { void loadGroups(); }, [loadGroups]);
+  useEffect(() => {
+    if (selected) { setNewTitle(selected.title ?? ""); void loadMembers(selected); }
+  }, [loadMembers, selected?.id, selected?.title]);
+  useEffect(() => {
+    let active = true;
+    let refreshTimeout = 0;
+    const refreshGroups = () => {
+      window.clearTimeout(refreshTimeout);
+      refreshTimeout = window.setTimeout(() => {
+        if (!active) return;
+        void loadGroups();
+        if (selected) void loadMembers(selected);
+      }, 180);
+    };
+    const channel = supabase!.channel("admin-group-live-updates")
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, refreshGroups)
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversation_members" }, refreshGroups)
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          onNotice("Live group updates are temporarily unavailable.");
+        }
+      });
+    const fallbackTimer = window.setInterval(() => {
+      if (active) {
+        void loadGroups();
+        if (selected) void loadMembers(selected);
+      }
+    }, 45000);
+    return () => {
+      active = false;
+      window.clearTimeout(refreshTimeout);
+      window.clearInterval(fallbackTimer);
+      void supabase!.removeChannel(channel);
+    };
+  }, [loadGroups, loadMembers, onNotice, selected]);
 
   async function saveTitle() {
     if (!selected || !newTitle.trim()) return;
