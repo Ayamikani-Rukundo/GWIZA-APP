@@ -276,7 +276,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .topbar-profile-details small { max-width: 130px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-header, .mobile-scrim { display: none; }
 .notice-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 13px 18px 0; padding: 8px 10px; border: 1px solid #e8dcb9; border-radius: 6px; background: #fffaf0; color: #766443; font-size: 10px; }
-.messages-layout { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(180px, min(var(--conversation-list-width, 180px), 48%)) 12px minmax(0, 1fr); height: calc(100vh - 54px); height: calc(100dvh - 54px); }
+.messages-layout { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(180px, min(var(--conversation-list-width, 220px), 48%)) 12px minmax(0, 1fr); height: calc(100vh - 54px); height: calc(100dvh - 54px); }
 .app-shell[data-view="chats"] .workspace-main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; }
 .app-shell[data-view="chats"] .messages-layout { flex: 1; height: auto; min-height: 0; }
 .conversation-list { display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--line); background: var(--surface); }
@@ -802,7 +802,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .landing { grid-template-columns: minmax(0, 1fr) minmax(390px, .92fr); }
   .welcome-panel { padding-inline: 30px; }
   .welcome-copy h1 { font-size: clamp(40px, 5vw, 57px); letter-spacing: -3px; }
-  .messages-layout { grid-template-columns: minmax(180px, min(var(--conversation-list-width, 180px), 48%)) 12px minmax(0, 1fr); }
+  .messages-layout { grid-template-columns: minmax(180px, min(var(--conversation-list-width, 220px), 48%)) 12px minmax(0, 1fr); }
   .app-shell { --sidebar-width: 198px; }
   .profile-mini b { max-width: 60px; }
 }
@@ -829,7 +829,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .auth-mark { margin-bottom: 12px; }
   .guide-main { grid-template-columns: minmax(160px, .65fr) minmax(0, 1.5fr); }
   .guide-device { height: 215px; }
-  .messages-layout { grid-template-columns: minmax(180px, min(var(--conversation-list-width, 180px), 48%)) 12px minmax(0, 1fr); }
+  .messages-layout { grid-template-columns: minmax(180px, min(var(--conversation-list-width, 220px), 48%)) 12px minmax(0, 1fr); }
   .content-page { padding: 22px 18px 26px; }
   .topbar-date { display: none; }
   .topbar-profile-details { display: none; }
