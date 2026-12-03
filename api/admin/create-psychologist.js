@@ -1,4 +1,5 @@
 import { authenticateUser, sendJson } from "../../server/supabase.js";
+import { createProvisionedAuthUser } from "../../server/provisioning.js";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -21,13 +22,12 @@ export default async function handler(request, response) {
     if (auth.error) return sendJson(response, auth.error.status, { error: auth.error.message });
     if (auth.profile.role !== "admin") return sendJson(response, 403, { error: "Only the GWIZA administrator can create psychologist accounts." });
 
-    const { data, error } = await auth.serviceClient.auth.admin.createUser({
+    const { data, error } = await createProvisionedAuthUser(auth.serviceClient, {
       email,
       password,
       email_confirm: true,
       user_metadata: { display_name: displayName, role: "psychologist" },
-      app_metadata: { gwiza_server_provisioned: true },
-    });
+    }, { role: "psychologist" });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });
       console.error("Could not create a psychologist account.", error.message);

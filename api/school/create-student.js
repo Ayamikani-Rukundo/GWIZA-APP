@@ -1,4 +1,5 @@
 import { authenticateUser, sendJson } from "../../server/supabase.js";
+import { createProvisionedAuthUser } from "../../server/provisioning.js";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -33,7 +34,7 @@ export default async function handler(request, response) {
       return sendJson(response, 403, { error: "This school account is not active." });
     }
 
-    const { data, error } = await auth.serviceClient.auth.admin.createUser({
+    const { data, error } = await createProvisionedAuthUser(auth.serviceClient, {
       email,
       password,
       email_confirm: true,
@@ -42,8 +43,7 @@ export default async function handler(request, response) {
         school_id: auth.profile.school_id,
         role: "student",
       },
-      app_metadata: { gwiza_server_provisioned: true },
-    });
+    }, { role: "student", schoolId: auth.profile.school_id });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });
       console.error("Could not create a school student account.", error.message);

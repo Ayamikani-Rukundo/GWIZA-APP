@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServiceClient, sendJson } from "../../server/supabase.js";
+import { createProvisionedAuthUser } from "../../server/provisioning.js";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -32,13 +33,12 @@ export default async function handler(request, response) {
     if (school.registered_user_id) return sendJson(response, 409, { error: "This school already has a GWIZA account. Sign in with that account or contact Joseph." });
     if (school.pending_user_id) return sendJson(response, 409, { error: "This school already has a request awaiting Joseph's review." });
 
-    const { data, error } = await serviceClient.auth.admin.createUser({
+    const { data, error } = await createProvisionedAuthUser(serviceClient, {
       email,
       password,
       email_confirm: true,
       user_metadata: { display_name: displayName, school_id: schoolId, role: "pending_school" },
-      app_metadata: { gwiza_server_provisioned: true },
-    });
+    }, { role: "pending_school", schoolId });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });
       if (/request awaiting review|already has an account/i.test(error.message)) return sendJson(response, 409, { error: "This school already has a request or account. Contact Joseph if you need help." });

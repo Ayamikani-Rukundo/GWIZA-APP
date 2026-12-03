@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { createProvisionedAuthUser } from "../server/provisioning.js";
 
 async function loadLocalEnvironment() {
   const path = resolve(process.cwd(), ".env.local");
@@ -61,17 +62,15 @@ if (existing) {
     password,
     email_confirm: true,
     user_metadata: { ...existing.user_metadata, display_name: "GWIZA Administrator", school: null, role: "admin" },
-    app_metadata: { ...existing.app_metadata, gwiza_server_provisioned: true },
   });
   if (error) throw new Error(`Could not update the administrator account: ${error.message}`);
 } else {
-  const { data, error } = await client.auth.admin.createUser({
+  const { data, error } = await createProvisionedAuthUser(client, {
     email,
     password,
     email_confirm: true,
     user_metadata: { display_name: "GWIZA Administrator", school: null, role: "admin" },
-    app_metadata: { gwiza_server_provisioned: true },
-  });
+  }, { role: "admin" });
   if (error) throw new Error(`Could not create the administrator account: ${error.message}`);
   userId = data.user.id;
 }
