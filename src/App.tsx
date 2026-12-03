@@ -1349,9 +1349,24 @@ function Messages({
   const [actionConversationId, setActionConversationId] = useState("");
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [deletingConversationId, setDeletingConversationId] = useState("");
+  const [conversationListWidth, setConversationListWidth] = useState(180);
+  const [isResizingList, setIsResizingList] = useState(false);
+  const messagesLayoutRef = useRef<HTMLDivElement>(null);
   const visible = useMemo(() => conversations.filter((item) => (item.title ?? item.kind).toLowerCase().includes(search.toLowerCase())), [conversations, search]);
   const psychologists = people.filter((person) => person.role === "psychologist");
   const communityMembers = people.filter((person) => person.role !== "psychologist");
+  function getConversationListWidth(requestedWidth: number) {
+    const layout = messagesLayoutRef.current;
+    if (!layout) return conversationListWidth;
+    const maxWidth = Math.max(180, Math.min(460, layout.clientWidth * 0.48));
+    return Math.round(Math.max(180, Math.min(maxWidth, requestedWidth)));
+  }
+  function applyConversationListWidth(requestedWidth: number, save = false) {
+    const width = getConversationListWidth(requestedWidth);
+    messagesLayoutRef.current?.style.setProperty("--conversation-list-width", `${width}px`);
+    if (save) setConversationListWidth(width);
+    return width;
+  }
   useEffect(() => {
     if (!actionConversationId) return;
     const dismissOutside = (event: PointerEvent) => {
@@ -1379,7 +1394,7 @@ function Messages({
     }
   }
   return (
-    <div className={`messages-layout ${active ? "conversation-open" : ""}`}>
+    <div ref={messagesLayoutRef} className={`messages-layout ${active ? "conversation-open" : ""} ${isResizingList ? "is-resizing-list" : ""}`}>
       <section className="conversation-list">
         <div className="page-heading compact-heading"><div><h1>Chats<span className="heading-period">.</span></h1></div><button className="primary-icon-button" onClick={() => setShowNewGroup(true)} title="Create a group"><Plus size={19} /></button></div>
         <div className="list-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search chats" /></div>
@@ -1449,6 +1464,40 @@ function Messages({
           {!communityMembers.length && <div className="subtle-empty">No community members are listed yet.</div>}
         </div>
       </section>
+      <div
+        className="conversation-resizer"
+        role="separator"
+        aria-label="Resize chat list"
+        title="Drag to resize"
+        aria-orientation="vertical"
+        aria-valuemin={180}
+        aria-valuemax={460}
+        aria-valuenow={conversationListWidth}
+        aria-valuetext={`${conversationListWidth} pixels`}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          applyConversationListWidth(event.clientX - (messagesLayoutRef.current?.getBoundingClientRect().left ?? 0));
+          setIsResizingList(true);
+        }}
+        onPointerMove={(event) => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            applyConversationListWidth(event.clientX - (messagesLayoutRef.current?.getBoundingClientRect().left ?? 0));
+          }
+        }}
+        onPointerUp={(event) => {
+          applyConversationListWidth(event.clientX - (messagesLayoutRef.current?.getBoundingClientRect().left ?? 0), true);
+          setIsResizingList(false);
+        }}
+        onPointerCancel={() => setIsResizingList(false)}
+        onLostPointerCapture={() => setIsResizingList(false)}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          applyConversationListWidth(conversationListWidth + (event.key === "ArrowRight" ? 16 : -16), true);
+        }}
+      />
       {active ? <ChatWindow key={active.id} profile={profile} conversation={active} conversations={conversations} onlineIds={onlineIds} onBack={() => setActive(null)} /> : (
         <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><h2>Select a chat</h2><button className="soft-button" onClick={() => void refresh(true)}><Compass size={15} /> Refresh</button></section>
       )}

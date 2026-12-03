@@ -276,10 +276,14 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .topbar-profile-details small { max-width: 130px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .mobile-header, .mobile-scrim { display: none; }
 .notice-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 13px 18px 0; padding: 8px 10px; border: 1px solid #e8dcb9; border-radius: 6px; background: #fffaf0; color: #766443; font-size: 10px; }
-.messages-layout { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); height: calc(100vh - 54px); height: calc(100dvh - 54px); }
+.messages-layout { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(180px, min(var(--conversation-list-width, 180px), 48%)) 12px minmax(0, 1fr); height: calc(100vh - 54px); height: calc(100dvh - 54px); }
 .app-shell[data-view="chats"] .workspace-main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; }
 .app-shell[data-view="chats"] .messages-layout { flex: 1; height: auto; min-height: 0; }
 .conversation-list { display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--line); background: var(--surface); }
+.conversation-resizer { position: relative; z-index: 2; width: 12px; margin-inline: -1px; cursor: col-resize; touch-action: none; outline: 0; }
+.conversation-resizer::after { position: absolute; top: 0; bottom: 0; left: 5px; width: 2px; background: transparent; content: ""; transition: background-color .15s ease; }
+.conversation-resizer:hover::after, .conversation-resizer:focus-visible::after, .messages-layout.is-resizing-list .conversation-resizer::after { background: var(--blue); }
+.messages-layout.is-resizing-list { user-select: none; }
 .page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .compact-heading { align-items: center; padding: 20px 16px 14px; }
 .page-heading h1 { margin: 8px 0 5px; font: 600 25px/1.18 "Manrope", sans-serif; letter-spacing: -1px; }
@@ -798,7 +802,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .landing { grid-template-columns: minmax(0, 1fr) minmax(390px, .92fr); }
   .welcome-panel { padding-inline: 30px; }
   .welcome-copy h1 { font-size: clamp(40px, 5vw, 57px); letter-spacing: -3px; }
-  .messages-layout { grid-template-columns: minmax(205px, 250px) minmax(0, 1fr); }
+  .messages-layout { grid-template-columns: minmax(180px, min(var(--conversation-list-width, 180px), 48%)) 12px minmax(0, 1fr); }
   .app-shell { --sidebar-width: 198px; }
   .profile-mini b { max-width: 60px; }
 }
@@ -825,7 +829,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .auth-mark { margin-bottom: 12px; }
   .guide-main { grid-template-columns: minmax(160px, .65fr) minmax(0, 1.5fr); }
   .guide-device { height: 215px; }
-  .messages-layout { grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); }
+  .messages-layout { grid-template-columns: minmax(180px, min(var(--conversation-list-width, 180px), 48%)) 12px minmax(0, 1fr); }
   .content-page { padding: 22px 18px 26px; }
   .topbar-date { display: none; }
   .topbar-profile-details { display: none; }
@@ -848,6 +852,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .app-shell[data-view="chats"] .messages-layout { min-height: 0; }
   .messages-layout { display: block; height: calc(100dvh - 49px); min-height: 500px; }
   .conversation-list { width: min(100%, 420px); height: 100%; margin-inline: auto; border-right: 0; }
+  .conversation-resizer { display: none; }
   .conversation-list .page-heading { padding-top: 18px; }
   .conversation-scroll { max-height: 40%; }
   .people-mini-list { max-height: 24%; }
