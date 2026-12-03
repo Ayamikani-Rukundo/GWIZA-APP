@@ -4,7 +4,7 @@ import {
   CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
   FileDown, Flame, Forward, Heart, LogOut, Menu, MessageCircle, Moon,
   LayoutDashboard, MoreHorizontal, Pencil, Plus, Search, Send, Settings, ShieldCheck, Smile,
-  Sparkles, Sun, Trash2, Users, X,
+  Sparkles, Sun, Trash2, TriangleAlert, Users, X,
 } from "lucide-react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createPortal } from "react-dom";
@@ -58,6 +58,7 @@ type ConfirmationRequest = {
   title: string;
   message: string;
   confirmLabel: string;
+  confirmationText?: string;
   onConfirm: () => void;
 };
 
@@ -73,16 +74,23 @@ function LanguageToggle({ language, onToggle }: { language: Language; onToggle: 
 }
 
 function ConfirmationDialog({ request, onClose }: { request: ConfirmationRequest | null; onClose: () => void }) {
+  const [typedText, setTypedText] = useState("");
+  useEffect(() => setTypedText(""), [request]);
   if (!request || typeof document === "undefined") return null;
+  const confirmationMatches = !request.confirmationText || typedText === request.confirmationText;
   return createPortal(
     <div className="confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-        <span className="confirm-icon"><Trash2 size={17} /></span>
+        <span className="confirm-icon"><TriangleAlert size={17} /></span>
         <h2 id="confirm-title">{request.title}</h2>
         <p>{request.message}</p>
+        {request.confirmationText && <label className="confirm-type-label">
+          Type the school name exactly to confirm: <b data-no-translate>{request.confirmationText}</b>
+          <input autoComplete="off" value={typedText} onChange={(event) => setTypedText(event.target.value)} aria-label="Type school name to confirm" placeholder="Enter school name" />
+        </label>}
         <div className="confirm-actions">
           <button type="button" className="soft-button" onClick={onClose}>Cancel</button>
-          <button type="button" className="confirm-danger" onClick={() => { onClose(); request.onConfirm(); }}>{request.confirmLabel}</button>
+          <button type="button" className="confirm-danger" disabled={!confirmationMatches} onClick={() => { onClose(); request.onConfirm(); }}>{request.confirmLabel}</button>
         </div>
       </section>
     </div>,
@@ -2471,7 +2479,7 @@ function AdminPortal({ language, onToggleLanguage }: { language: Language; onTog
   async function deleteSchool(school: typeof schools[number]) {
     setDeletingSchoolId(school.id);
     try {
-      const response = await authenticatedFetch("/api/admin/delete-school", { schoolId: school.id });
+      const response = await authenticatedFetch("/api/admin/delete-school", { schoolId: school.id, confirmationName: school.name });
       const result = await response.json().catch(() => null) as { error?: string; deletedAccounts?: number } | null;
       if (!response.ok) throw new Error(result?.error ?? "The school could not be deleted.");
       setMessage(`${school.name} and ${result?.deletedAccounts ?? 0} associated account(s) were permanently deleted.`);
@@ -2588,7 +2596,10 @@ function AdminPortal({ language, onToggleLanguage }: { language: Language; onTog
               <button className="soft-button" disabled={reviewingSchoolId !== null} onClick={() => void reviewSchool(school, "approve")}>{reviewingSchoolId === school.id ? "Approving…" : "Approve"}</button>
               <button className="soft-button danger-action" disabled={reviewingSchoolId !== null} onClick={() => setConfirmation({ title: "Reject this school request?", message: `${school.name}'s pending login account will be permanently deleted. Verify the request using a known school contact before approving it.`, confirmLabel: reviewingSchoolId === school.id ? "Removing…" : "Reject request", onConfirm: () => void reviewSchool(school, "reject") })}>Reject</button>
             </div>}
-            {school.registered_user_id && <button className="soft-button danger-action" disabled={deletingSchoolId !== null} onClick={() => setConfirmation({ title: "Danger zone: delete this school?", message: `${school.name}, its school login, all student accounts, chats, journals, check-ins and reflections will be permanently removed. This cannot be undone.`, confirmLabel: deletingSchoolId === school.id ? "Deleting…" : "Delete school and accounts", onConfirm: () => void deleteSchool(school) })}><Trash2 size={12} /> Delete</button>}
+            {school.registered_user_id && <div className="school-danger-zone">
+              <div className="school-danger-copy"><span><TriangleAlert size={12} /> DANGER ZONE</span><small>Irreversibly remove this school and its linked accounts and data.</small></div>
+              <button type="button" className="school-danger-button" disabled={deletingSchoolId !== null} onClick={() => setConfirmation({ title: "Danger zone: delete this school?", message: `${school.name}, its school login, all student accounts, chats, journals, check-ins and reflections will be permanently removed. This cannot be undone.`, confirmationText: school.name, confirmLabel: deletingSchoolId === school.id ? "Deleting…" : "Permanently delete school", onConfirm: () => void deleteSchool(school) })}><Trash2 size={13} /> {deletingSchoolId === school.id ? "Deleting…" : "Delete school"}</button>
+            </div>}
           </div>;
         })}</div>
       </section>

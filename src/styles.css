@@ -787,9 +787,13 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 :root[data-theme="dark"] .confirm-icon { background: #321f1d; color: #ee9388; }
 .confirm-card h2 { margin: 13px 0 6px; color: var(--ink); font: 700 15px "Manrope", sans-serif; }
 .confirm-card p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.65; }
+.confirm-type-label { display: grid; gap: 6px; margin-top: 15px; color: var(--ink); font-size: 9px; line-height: 1.5; }
+.confirm-type-label b { overflow-wrap: anywhere; color: #a63d35; }
+.confirm-type-label input { min-height: 34px; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 9px; background: var(--surface); color: var(--ink); font: inherit; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .confirm-danger { min-height: 32px; border: 1px solid #bd4d43; border-radius: 6px; padding: 0 11px; background: #bd4d43; color: #fff; font-size: 9px; font-weight: 700; cursor: pointer; }
 .confirm-danger:hover { background: #a63d35; }
+.confirm-danger:disabled { border-color: #b7aaa8; background: #b7aaa8; cursor: not-allowed; }
 .modal-heading { display: flex; align-items: center; justify-content: space-between; }
 .modal-heading h2 { margin: 6px 0 0; font: 600 17px "Manrope", sans-serif; }
 .member-picker { display: grid; max-height: 240px; overflow: auto; }
@@ -1084,6 +1088,15 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .school-review-actions { display: flex !important; flex: 0 0 auto; align-items: center; gap: 5px !important; }
 .school-roster-row b { font-size: 9px; }
 .school-roster-row small { color: var(--muted); font-size: 8px; }
+.school-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(470px, 58%); border: 1px solid #d98b82; border-left: 3px solid #bd4d43; border-radius: 6px; padding: 8px 9px; background: #fff3f1; }
+:root[data-theme="dark"] .school-danger-zone { border-color: #713e3a; border-left-color: #ef8175; background: #291d1c; }
+.school-danger-copy { display: grid; gap: 4px; min-width: 0; }
+.school-danger-copy > span { display: flex; align-items: center; gap: 5px; color: #a63d35; font-size: 8px; font-weight: 900; letter-spacing: .55px; }
+:root[data-theme="dark"] .school-danger-copy > span { color: #ef8175; }
+.school-danger-copy small { line-height: 1.45; }
+.school-danger-button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 5px; min-height: 31px; border: 1px solid #a63d35; border-radius: 5px; padding: 0 9px; background: #bd4d43; color: #fff; font-size: 8px; font-weight: 800; cursor: pointer; }
+.school-danger-button:hover { border-color: #8d302a; background: #a63d35; }
+.school-danger-button:disabled { opacity: .6; cursor: not-allowed; }
 .school-enrollment-bar { flex: 0 0 min(28%, 145px); height: 7px; overflow: hidden; border-radius: 6px; background: var(--surface-alt); }
 .school-enrollment-bar i { display: block; height: 100%; border-radius: inherit; }
 .school-delete-hint { color: var(--muted); font-size: 7px; }
@@ -1143,6 +1156,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .psych-request-row { grid-template-columns: 1fr; }
   .psych-request-actions { justify-content: flex-start; }
   .school-roster-row { align-items: flex-start; }
+  .school-danger-zone { width: 100%; }
   .admin-role-pill { display: none; }
   .admin-heading > .language-toggle { display: none; }
 }

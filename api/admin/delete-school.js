@@ -8,6 +8,7 @@ export default async function handler(request, response) {
     return sendJson(response, 405, { error: "Use POST to permanently delete a school." });
   }
   const schoolId = typeof request.body?.schoolId === "string" ? request.body.schoolId : "";
+  const confirmationName = typeof request.body?.confirmationName === "string" ? request.body.confirmationName.trim() : "";
   if (!uuidPattern.test(schoolId)) return sendJson(response, 400, { error: "Choose a valid school." });
 
   try {
@@ -22,6 +23,7 @@ export default async function handler(request, response) {
       .maybeSingle();
     if (schoolError) throw schoolError;
     if (!school) return sendJson(response, 404, { error: "This school no longer exists." });
+    if (confirmationName !== school.name) return sendJson(response, 400, { error: "Type the exact school name to confirm deletion." });
 
     const { data: profiles, error: profilesError } = await auth.serviceClient
       .from("profiles")
