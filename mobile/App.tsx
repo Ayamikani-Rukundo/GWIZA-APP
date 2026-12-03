@@ -223,7 +223,9 @@ export default function App() {
                     : ([["home", "⌂", "Home"], ["messages", "◌", "Chats"], ["appointments", "▦", "Sessions"], ["checkin", "♡", "Daily pause"], ["journal", "▤", "Journal"], ["profile", "◉", "You"]] as const)
               ).map(([key, glyph, label]) => (
                 <Pressable key={key} style={styles.tab} onPress={() => { setChatOpen(false); setScreen(key); }}>
-                  <Text style={[styles.tabGlyph, screen === key && styles.tabActive]}>{glyph}</Text>
+                  <View style={[styles.tabIcon, key === "messages" ? styles.tabIconChat : key === "checkin" ? styles.tabIconCheckin : key === "appointments" ? styles.tabIconAppointments : key === "journal" ? styles.tabIconJournal : key === "profile" ? styles.tabIconProfile : styles.tabIconHome]}>
+                    <Text style={[styles.tabGlyph, screen === key && styles.tabActive]}>{glyph}</Text>
+                  </View>
                   <Text style={[styles.tabLabel, screen === key && styles.tabActive]}>{label}</Text>
                 </Pressable>
               ))}
@@ -246,11 +248,13 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
   const [name, setName] = useState("");
   const [schoolId, setSchoolId] = useState("");
   const [schoolSearch, setSchoolSearch] = useState("");
+  const [schoolListOpen, setSchoolListOpen] = useState(false);
   const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [audience, setAudience] = useState<"student" | "school" | "professional">("student");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const selectedSchool = schools.find((school) => school.id === schoolId);
+  const visibleSchools = schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase()));
 
   useEffect(() => {
     if (!backend || mode !== "signup") return;
@@ -290,6 +294,15 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
   }
   return (
     <KeyboardAvoidingView style={styles.authWrap} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View pointerEvents="none" style={styles.authBackgroundArt}>
+        <View style={styles.backgroundOrbBlue} />
+        <View style={styles.backgroundOrbGreen} />
+        <View style={styles.backgroundOrbBottom} />
+        <View style={styles.backgroundMeshOne} />
+        <View style={styles.backgroundMeshTwo} />
+        <View style={styles.backgroundLineOne} />
+        <View style={styles.backgroundLineTwo} />
+      </View>
       <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
         <View style={styles.authLogo}><Image source={require("./assets/gwiza-logo.png")} style={styles.authLogoImage} resizeMode="contain" /></View>
         <Text style={styles.authEyebrow}>GWIZA APP · SCHOOL WELLBEING</Text>
@@ -302,17 +315,39 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
             <Pressable style={[styles.authTab, mode === "signup" && styles.authTabActive]} onPress={() => { setMode("signup"); onError(""); }}><Text style={styles.authTabText}>Register school</Text></Pressable>
           </View>
           {mode === "signin" && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roleRow}>
-            {([["student", "Student"], ["school", "School"], ["professional", "Psychologist / Admin"]] as const).map(([key, label]) => <Pressable key={key} style={[styles.roleChip, audience === key && styles.roleSelected]} onPress={() => setAudience(key)}><Text style={[styles.roleText, audience === key && styles.roleTextActive]}>{label}</Text></Pressable>)}
+            {([["student", "Student"], ["school", "School"], ["professional", "Psychologist / Admin"]] as const).map(([key, label]) => <Pressable key={key} style={[styles.roleChip, key === "student" ? styles.roleToneStudent : key === "school" ? styles.roleToneSchool : styles.roleToneProfessional, audience === key && styles.roleSelected]} onPress={() => setAudience(key)}><Text style={[styles.roleText, audience === key && styles.roleTextActive]}>{label}</Text></Pressable>)}
           </ScrollView>}
           {mode === "signup" && <>
             <Field label="School account manager's name" value={name} onChangeText={setName} placeholder="Your full name" styles={styles} />
-            <Field label="Search participating schools" value={schoolSearch} onChangeText={setSchoolSearch} placeholder="Search school name" styles={styles} />
-            <Text style={styles.label}>Choose your school</Text>
-            <View style={styles.schoolPicker}>
-              {schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase())).map((school) => <Pressable key={school.id} style={[styles.schoolChoice, schoolId === school.id && styles.roleSelected]} onPress={() => setSchoolId(school.id)}>
-                <Text style={[styles.roleText, schoolId === school.id && styles.roleTextActive]}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}{school.is_registered ? " · Registered" : school.is_pending ? " · Approval pending" : ""}</Text>
-              </Pressable>)}
-              <Pressable style={[styles.schoolChoice, schoolId === "other" && styles.roleSelected]} onPress={() => setSchoolId("other")}><Text style={styles.roleText}>Other / not listed</Text></Pressable>
+            <View style={styles.field}>
+              <Text style={styles.label}>Participating school</Text>
+              <View style={styles.schoolComboControl}>
+                <TextInput
+                  style={styles.schoolComboInput}
+                  value={schoolSearch}
+                  onFocus={() => setSchoolListOpen(true)}
+                  onChangeText={(value) => { setSchoolSearch(value); setSchoolId(""); setSchoolListOpen(true); }}
+                  placeholder="Type or choose a school"
+                  placeholderTextColor={colorsMuted}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  accessibilityLabel="Participating school"
+                  accessibilityHint="Type a school name or open the list to choose one"
+                />
+                <Pressable style={styles.schoolComboToggle} onPress={() => setSchoolListOpen((open) => !open)} accessibilityRole="button" accessibilityLabel="Toggle school list">
+                  <Text style={styles.schoolComboChevron}>{schoolListOpen ? "⌃" : "⌄"}</Text>
+                </Pressable>
+              </View>
+              {schoolListOpen && <ScrollView style={styles.schoolPicker} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                {visibleSchools.map((school) => <Pressable key={school.id} style={[styles.schoolChoice, schoolId === school.id && styles.roleSelected]} onPress={() => { setSchoolId(school.id); setSchoolSearch(school.name); setSchoolListOpen(false); }}>
+                  <Text style={[styles.roleText, schoolId === school.id && styles.roleTextActive]}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}</Text>
+                  {(school.is_registered || school.is_pending) && <Text style={styles.schoolChoiceMeta}>{school.is_registered ? "Already registered" : "Awaiting approval"}</Text>}
+                </Pressable>)}
+                {!visibleSchools.length && <Text style={styles.schoolPickerEmpty}>No participating schools match that search.</Text>}
+                <Pressable style={[styles.schoolChoice, schoolId === "other" && styles.roleSelected]} onPress={() => { setSchoolId("other"); setSchoolSearch("Other / not listed"); setSchoolListOpen(false); }}>
+                  <Text style={styles.roleText}>Other / not listed</Text><Text style={styles.schoolChoiceMeta}>Ask GWIZA to add your school</Text>
+                </Pressable>
+              </ScrollView>}
             </View>
             {schoolId === "other" && <Text style={styles.errorText}>GWIZA is currently onboarding the listed schools. Contact the GWIZA team to request another school.</Text>}
             {selectedSchool?.is_registered && <Text style={styles.errorText}>This school already has an account. Sign in or contact the GWIZA administrator.</Text>}
@@ -1123,14 +1158,16 @@ function MobileHomeDashboard({ backend: client, profile, styles, onlineIds, onNa
     <ScrollView style={styles.page} contentContainerStyle={[styles.pageContent, styles.homePageContent]}>
       <Text style={styles.eyebrow}>YOUR SPACE, AT YOUR PACE</Text>
       <Text style={styles.pageTitle}>{greeting}, {firstName}</Text>
-      <Text style={[styles.bodyText, styles.homeIntro]}>A gentle look at your week. Your check-ins are for you—not a grade.</Text>
+      <Text style={[styles.bodyText, styles.homeIntro]}>Your week, at a glance.</Text>
 
       <View style={styles.homeHero}>
+        <View pointerEvents="none" style={styles.homeHeroLineOne} />
+        <View pointerEvents="none" style={styles.homeHeroLineTwo} />
         <Text style={styles.homeHeroKicker}>A LITTLE CARE, EVERY DAY</Text>
-        <Text style={styles.homeHeroTitle}>{todayMood ? `You checked in as ${todayMood.label.toLowerCase()} today.` : "Make a little room for how today feels."}</Text>
-        <Text style={styles.homeHeroCopy}>{todayMood ? "Thanks for taking a moment for yourself. You can revisit your check-in whenever you need." : "A quick, private check-in can help you notice what you need—no pressure to have the perfect words."}</Text>
+        <Text style={styles.homeHeroTitle}>{todayMood ? `Today: ${todayMood.label.toLowerCase()}.` : "A moment for how today feels."}</Text>
+        <Text style={styles.homeHeroCopy}>{todayMood ? "Your private check-in is saved." : "One private check-in. No pressure."}</Text>
         <Pressable style={styles.homeHeroButton} onPress={() => onNavigate("checkin")} accessibilityRole="button">
-          <Text style={styles.homeHeroButtonText}>{todayMood ? "View today's check-in  →" : "Check in today  →"}</Text>
+          <Text style={styles.homeHeroButtonText}>{todayMood ? "Open check-in  →" : "Check in  →"}</Text>
         </Pressable>
         <View style={styles.homeHeroOrb} pointerEvents="none"><Text style={styles.homeHeroHeart}>♡</Text></View>
       </View>
@@ -1157,9 +1194,11 @@ function MobileHomeDashboard({ backend: client, profile, styles, onlineIds, onNa
             {professionals.map((person) => {
               const online = onlineIds.has(person.id);
               return <Pressable key={person.id} style={styles.homeProfessionalCard} onPress={() => onOpenProfessional(person)} accessibilityRole="button" accessibilityLabel={`Start a chat with verified psychologist ${person.display_name}`}>
-                <View style={styles.homeProfessionalAvatar}>
-                  {person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.homeProfessionalPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}
-                  <View style={[styles.homeProfessionalDot, online && styles.homeProfessionalDotOnline]} />
+                <View style={styles.homeProfessionalAvatarWrap}>
+                  <View style={styles.homeProfessionalAvatar}>
+                    {person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.homeProfessionalPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}
+                  </View>
+                  {online && <View style={styles.homeProfessionalDot} />}
                 </View>
                 <Text style={styles.homeProfessionalName} numberOfLines={1}>{person.display_name}</Text>
                 <Text style={styles.homeProfessionalRole} numberOfLines={1}>{person.school || "Verified psychologist"}</Text>
@@ -1555,8 +1594,8 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   if (active) return (
     <Animated.View style={{ flex: 1, opacity: paneOpacity, transform: [{ translateY: paneOffset }] }}>
     <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous · share at your pace" : "A private, supportive space"}</Text></View></View>
-      {active.kind === "anonymous" && <Text style={styles.anonBanner}>🔒 Your name is hidden from other circle members.</Text>}
+      <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous" : "Private chat"}</Text></View></View>
+      {active.kind === "anonymous" && <Text style={styles.anonBanner}>Anonymous chat · keep this space private.</Text>}
       <ScrollView
         ref={messageScroll}
         style={styles.chatScroll}
@@ -1571,7 +1610,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
           if (shouldStickToBottom.current) messageScroll.current?.scrollToEnd({ animated: true });
         }}
       >
-        {messages.length === 0 && <View style={styles.chatEmptyState}><View style={styles.chatEmptyMark}><Text style={styles.chatEmptyGlyph}>♡</Text></View><Text style={styles.chatEmptyTitle}>This space is yours, too.</Text><Text style={styles.chatEmptyCaption}>When you feel ready, start with one small thought. You can also just listen.</Text></View>}
+        {messages.length === 0 && <View style={styles.chatEmptyState}><Text style={styles.chatEmptyTitle}>No messages yet</Text></View>}
         {messages.map((message) => {
           const mine = myMessageIds.has(message.id);
           const quotedMessage = message.reply_to_id ? messages.find((item) => item.id === message.reply_to_id) : null;
@@ -2067,19 +2106,19 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   brandIcon: { width: 31, height: 31, alignItems: "center", justifyContent: "center", borderRadius: 10, overflow: "hidden" }, brandIconImage: { width: 31, height: 31 },
   topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.blue, fontSize: 9 },
   themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
-  screen: { position: "relative", flex: 1, backgroundColor: c.background },
-  backgroundArt: { position: "absolute", zIndex: 0, top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden", opacity: .34 },
-  backgroundOrbBlue: { position: "absolute", top: -105, right: -68, width: 270, height: 270, borderWidth: 1, borderColor: c.blue, borderRadius: 140 },
-  backgroundOrbGreen: { position: "absolute", top: -66, right: -28, width: 192, height: 192, borderWidth: 1, borderStyle: "dashed", borderColor: c.green, borderRadius: 100 },
-  backgroundOrbBottom: { position: "absolute", bottom: -132, left: -120, width: 300, height: 300, borderWidth: 1, borderColor: c.green, borderRadius: 155 },
-  backgroundMeshOne: { position: "absolute", top: "27%", right: -122, width: 330, height: 190, borderWidth: 1, borderColor: c.blue, borderRadius: 100, transform: [{ rotate: "-26deg" }] },
-  backgroundMeshTwo: { position: "absolute", top: "31%", right: -103, width: 300, height: 150, borderWidth: 1, borderStyle: "dashed", borderColor: c.green, borderRadius: 80, transform: [{ rotate: "-26deg" }] },
-  backgroundLineOne: { position: "absolute", top: "37%", right: -80, width: 360, height: 1, backgroundColor: c.blue, transform: [{ rotate: "-27deg" }] },
-  backgroundLineTwo: { position: "absolute", top: "41%", right: -95, width: 360, height: 1, backgroundColor: c.green, transform: [{ rotate: "-27deg" }] },
+  screen: { position: "relative", flex: 1, backgroundColor: "transparent" },
+  backgroundArt: { position: "absolute", zIndex: 0, top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden", opacity: .56 },
+  backgroundOrbBlue: { position: "absolute", top: -105, right: -68, width: 270, height: 270, borderWidth: 1.5, borderColor: c.blue, borderRadius: 140 },
+  backgroundOrbGreen: { position: "absolute", top: -66, right: -28, width: 192, height: 192, borderWidth: 1.5, borderStyle: "dashed", borderColor: c.green, borderRadius: 100 },
+  backgroundOrbBottom: { position: "absolute", bottom: -132, left: -120, width: 300, height: 300, borderWidth: 1.5, borderColor: c.green, borderRadius: 155 },
+  backgroundMeshOne: { position: "absolute", top: "27%", right: -122, width: 330, height: 190, borderWidth: 1.5, borderColor: c.blue, borderRadius: 100, transform: [{ rotate: "-26deg" }] },
+  backgroundMeshTwo: { position: "absolute", top: "31%", right: -103, width: 300, height: 150, borderWidth: 1.5, borderStyle: "dashed", borderColor: c.green, borderRadius: 80, transform: [{ rotate: "-26deg" }] },
+  backgroundLineOne: { position: "absolute", top: "37%", right: -80, width: 360, height: 1.5, backgroundColor: c.blue, transform: [{ rotate: "-27deg" }] },
+  backgroundLineTwo: { position: "absolute", top: "41%", right: -95, width: 360, height: 1.5, backgroundColor: c.green, transform: [{ rotate: "-27deg" }] },
   bottomBar: { height: 59, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface, elevation: 8 },
   bottomTabs: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", minWidth: "100%", paddingHorizontal: 3, paddingBottom: 3 },
-  tab: { width: 68, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 9 }, tabActive: { color: c.blue, fontWeight: "700" },
-  authWrap: { flex: 1, backgroundColor: c.background }, authScroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 22, paddingVertical: 24 },
+  tab: { width: 68, alignItems: "center", justifyContent: "center", gap: 2 }, tabIcon: { width: 31, height: 27, alignItems: "center", justifyContent: "center", borderRadius: 8 }, tabIconHome: { backgroundColor: c.greenSoft }, tabIconChat: { backgroundColor: c.blueSoft }, tabIconCheckin: { backgroundColor: c.background === "#000000" ? "#30211c" : "#fff0e8" }, tabIconAppointments: { backgroundColor: c.background === "#000000" ? "#292219" : "#fff5df" }, tabIconJournal: { backgroundColor: c.background === "#000000" ? "#281f30" : "#f4edff" }, tabIconProfile: { backgroundColor: c.surfaceAlt }, tabGlyph: { color: c.muted, fontSize: 20, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 9 }, tabActive: { color: c.blue, fontWeight: "700" },
+  authWrap: { position: "relative", flex: 1, overflow: "hidden", backgroundColor: c.background }, authBackgroundArt: { position: "absolute", zIndex: 0, top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden", opacity: .56 }, authScroll: { flexGrow: 1, zIndex: 1, justifyContent: "center", paddingHorizontal: 22, paddingVertical: 24 },
   authLogo: { width: 42, height: 42, alignItems: "center", justifyContent: "center", marginBottom: 17, borderRadius: 14, overflow: "hidden" }, authLogoImage: { width: 42, height: 42 },
   authEyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.5 }, authTitle: { marginTop: 14, color: c.ink, fontSize: 32, lineHeight: 38, fontWeight: "600", letterSpacing: -1.3 },
   greenText: { color: c.green, fontWeight: "700" }, authIntro: { maxWidth: 350, marginTop: 8, marginBottom: 20, color: c.muted, fontSize: 12, lineHeight: 19 },
@@ -2087,17 +2126,20 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   authTab: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 33, borderRadius: 6 }, authTabActive: { backgroundColor: c.surface }, authTabText: { color: c.ink, fontSize: 10, fontWeight: "600" },
   field: { marginBottom: 11 }, label: { marginBottom: 6, color: c.ink, fontSize: 10, fontWeight: "700" }, input: { minHeight: 43, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, color: c.ink, fontSize: 12 },
   passwordLabel: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, showPassword: { marginBottom: 6, color: c.greenDark, fontSize: 10, fontWeight: "600" },
-  roleRow: { gap: 6, paddingBottom: 11 }, roleChip: { paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: c.line }, roleSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, roleText: { color: c.muted, fontSize: 9 }, roleTextActive: { color: c.greenDark, fontWeight: "700" },
-  schoolPicker: { maxHeight: 180, marginBottom: 8 }, schoolChoice: { minHeight: 34, justifyContent: "center", marginBottom: 4, paddingHorizontal: 8, borderWidth: 1, borderColor: c.line, borderRadius: 6, backgroundColor: c.surface },
+  roleRow: { gap: 6, paddingBottom: 11 }, roleChip: { paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20, borderWidth: 1 }, roleToneStudent: { borderColor: c.background === "#000000" ? "#284a35" : "#b9ddc4", backgroundColor: c.greenSoft }, roleToneSchool: { borderColor: c.background === "#000000" ? "#29455a" : "#c2dcec", backgroundColor: c.blueSoft }, roleToneProfessional: { borderColor: c.background === "#000000" ? "#4b3b58" : "#ded0eb", backgroundColor: c.background === "#000000" ? "#211a28" : "#f4eff9" }, roleSelected: { borderColor: c.green, borderWidth: 2 }, roleText: { color: c.muted, fontSize: 9 }, roleTextActive: { color: c.greenDark, fontWeight: "700" },
+  schoolComboControl: { minHeight: 43, flexDirection: "row", alignItems: "center", borderRadius: 7, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, schoolComboInput: { flex: 1, height: 42, paddingHorizontal: 11, color: c.ink, fontSize: 12 }, schoolComboToggle: { width: 38, height: 41, alignItems: "center", justifyContent: "center" }, schoolComboChevron: { color: c.blueDark, fontSize: 19, lineHeight: 22 },
+  schoolPicker: { maxHeight: 180, marginTop: 4, marginBottom: 8, padding: 5, borderWidth: 1, borderColor: c.line, borderRadius: 7, backgroundColor: c.surface }, schoolChoice: { minHeight: 38, justifyContent: "center", marginBottom: 4, paddingHorizontal: 8, borderWidth: 1, borderColor: c.line, borderRadius: 6, backgroundColor: c.surface }, schoolChoiceMeta: { marginTop: 2, color: c.muted2, fontSize: 8 }, schoolPickerEmpty: { padding: 10, color: c.muted, fontSize: 10 },
   primary: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 7, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.blue }, primaryText: { color: "#fff", fontSize: 11, fontWeight: "700" }, disabled: { opacity: .6 },
   safetyText: { marginTop: 15, color: c.muted2, fontSize: 9, lineHeight: 15 }, errorBanner: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.surfaceAlt }, errorText: { color: c.danger, fontSize: 10, lineHeight: 15 },
   page: { flex: 1, backgroundColor: "transparent" }, pageContent: { padding: 13, paddingBottom: 20 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
   homePageContent: { paddingBottom: 28 }, homeIntro: { marginBottom: 11 },
-  homeHero: { position: "relative", overflow: "hidden", marginTop: 3, padding: 15, borderRadius: 12, backgroundColor: c.blueDark },
+  homeHero: { position: "relative", overflow: "hidden", marginTop: 3, padding: 12, borderRadius: 10, backgroundColor: c.blueDark },
+  homeHeroLineOne: { position: "absolute", top: 27, right: -60, width: 250, height: 1, backgroundColor: "rgba(255,255,255,0.2)", transform: [{ rotate: "-24deg" }] },
+  homeHeroLineTwo: { position: "absolute", top: 43, right: -76, width: 255, height: 1, backgroundColor: "rgba(255,255,255,0.13)", transform: [{ rotate: "-24deg" }] },
   homeHeroKicker: { color: "#d8edf6", fontSize: 8, fontWeight: "800", letterSpacing: 1 },
-  homeHeroTitle: { maxWidth: 340, marginTop: 9, color: "#fff", fontSize: 20, lineHeight: 25, fontWeight: "700", letterSpacing: -.4 },
-  homeHeroCopy: { maxWidth: 350, marginTop: 5, color: "#e4f0f5", fontSize: 10, lineHeight: 16 },
-  homeHeroButton: { alignSelf: "flex-start", minHeight: 35, justifyContent: "center", marginTop: 11, paddingHorizontal: 11, borderRadius: 7, backgroundColor: "#fff" },
+  homeHeroTitle: { maxWidth: 340, marginTop: 6, color: "#fff", fontSize: 17, lineHeight: 21, fontWeight: "700", letterSpacing: -.35 },
+  homeHeroCopy: { maxWidth: 350, marginTop: 4, color: "#e4f0f5", fontSize: 9, lineHeight: 14 },
+  homeHeroButton: { alignSelf: "flex-start", minHeight: 31, justifyContent: "center", marginTop: 8, paddingHorizontal: 10, borderRadius: 6, backgroundColor: "#fff" },
   homeHeroButtonText: { color: c.blueDark, fontSize: 10, fontWeight: "700" },
   homeHeroOrb: { position: "absolute", right: -37, bottom: -53, width: 142, height: 142, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.22)", borderRadius: 72, backgroundColor: "rgba(255,255,255,0.07)" },
   homeHeroHeart: { color: "rgba(255,255,255,0.44)", fontSize: 64 },
@@ -2114,10 +2156,11 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   homeStatIcon: { width: 34, height: 34, overflow: "hidden", borderRadius: 10, backgroundColor: c.greenSoft, color: c.greenDark, textAlign: "center", textAlignVertical: "center", fontSize: 19, fontWeight: "700" }, homeJournalIcon: { color: c.blueDark, backgroundColor: c.blueSoft }, homeStreakIcon: { color: "#d39448", backgroundColor: "#fbf1e4" },
   homeStatCopy: { flex: 1, gap: 2 }, homeStatLabel: { color: c.muted, fontSize: 8, fontWeight: "800", letterSpacing: .55 }, homeStatValue: { color: c.ink, fontSize: 19, lineHeight: 22, fontWeight: "700" }, homeStatCaption: { color: c.muted2, fontSize: 9 },
   homeProfessionalList: { gap: 8, paddingTop: 5, paddingBottom: 2 }, homeProfessionalCard: { width: 126, minHeight: 132, alignItems: "center", gap: 4, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: c.line, backgroundColor: c.surfaceAlt },
-  homeProfessionalAvatar: { position: "relative", width: 50, height: 50, alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 2, borderColor: c.surface, borderRadius: 25, backgroundColor: c.greenSoft },
+  homeProfessionalAvatarWrap: { position: "relative", width: 50, height: 50 },
+  homeProfessionalAvatar: { width: 50, height: 50, alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 2, borderColor: c.surface, borderRadius: 25, backgroundColor: c.greenSoft },
   homeProfessionalPhoto: { width: 50, height: 50, borderRadius: 25 }, personPhoto: { width: 34, height: 34, borderRadius: 17 },
-  homeProfessionalDot: { position: "absolute", right: 0, bottom: 1, width: 11, height: 11, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#9aa4a0" },
-  homeProfessionalDotOnline: { backgroundColor: "#39b876" }, homeProfessionalName: { maxWidth: "100%", color: c.ink, fontSize: 10, fontWeight: "700" },
+  homeProfessionalDot: { position: "absolute", right: -1, bottom: -1, width: 12, height: 12, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#39b876" },
+  homeProfessionalName: { maxWidth: "100%", color: c.ink, fontSize: 10, fontWeight: "700" },
   homeProfessionalRole: { maxWidth: "100%", color: c.muted, fontSize: 8 }, homeProfessionalStatus: { marginTop: 2, color: c.muted2, fontSize: 8 },
   homeProfessionalStatusOnline: { color: c.greenDark, fontWeight: "700" },
   homeSectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
@@ -2135,14 +2178,11 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   chatAvatar: { width: 35, height: 35, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: c.blueSoft }, anonAvatar: { backgroundColor: c.surfaceAlt }, chatAvatarText: { color: c.blueDark, fontSize: 13, fontWeight: "700" },
   chatRowText: { flex: 1, marginLeft: 10, gap: 4 }, chatName: { color: c.ink, fontSize: 12, fontWeight: "600" }, rowArrow: { marginHorizontal: 6, color: c.muted2, fontSize: 23 },
   personAvatarWrap: { position: "relative" }, personAvatar: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: c.surfaceAlt }, onlineDot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderWidth: 2, borderColor: c.surface, borderRadius: 6, backgroundColor: "#51b975" }, peopleLabel: { marginTop: 19 }, emptyHint: { padding: 16, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
-  mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
+  mobileChat: { flex: 1, backgroundColor: "transparent" }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
   backButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center" }, backText: { color: c.greenDark, fontSize: 30, lineHeight: 32 }, chatTopText: { gap: 3 }, anonBanner: { paddingHorizontal: 12, paddingVertical: 9, color: c.greenDark, backgroundColor: c.greenSoft, fontSize: 9 },
   chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 },
   chatEmptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 26 },
-  chatEmptyMark: { width: 50, height: 50, alignItems: "center", justifyContent: "center", marginBottom: 10, borderRadius: 16, backgroundColor: c.greenSoft },
-  chatEmptyGlyph: { color: c.greenDark, fontSize: 28 },
-  chatEmptyTitle: { color: c.ink, fontSize: 12, fontWeight: "700" },
-  chatEmptyCaption: { maxWidth: 270, marginTop: 5, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
+  chatEmptyTitle: { color: c.muted, fontSize: 10, fontWeight: "600" },
   messageRow: { maxWidth: "91%", marginBottom: 5 }, messageRowMine: { alignSelf: "flex-end", alignItems: "flex-end" }, messageRowOther: { alignSelf: "flex-start", alignItems: "flex-start" },
   messageBubble: { maxWidth: "100%", paddingHorizontal: 11, paddingVertical: 9, borderRadius: 13 }, myBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4, backgroundColor: c.green }, theirBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4, backgroundColor: c.surfaceAlt },
   messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, messageAlias: { marginBottom: 4, color: c.greenDark, fontSize: 8, fontWeight: "700" }, forwardedText: { marginBottom: 4, color: c.muted, fontSize: 8, fontStyle: "italic" }, replyQuote: { marginBottom: 5, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: c.blue, color: c.muted, fontSize: 9 },

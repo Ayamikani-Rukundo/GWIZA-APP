@@ -26,6 +26,7 @@ export default async function handler(request, response) {
       password,
       email_confirm: true,
       user_metadata: { display_name: displayName, role: "psychologist" },
+      app_metadata: { gwiza_server_provisioned: true },
     });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });

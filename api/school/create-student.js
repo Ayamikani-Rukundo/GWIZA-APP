@@ -42,6 +42,7 @@ export default async function handler(request, response) {
         school_id: auth.profile.school_id,
         role: "student",
       },
+      app_metadata: { gwiza_server_provisioned: true },
     });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });

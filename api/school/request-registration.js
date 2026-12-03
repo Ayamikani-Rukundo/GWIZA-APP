@@ -36,11 +36,15 @@ export default async function handler(request, response) {
       password,
       email_confirm: true,
       user_metadata: { display_name: displayName, school_id: schoolId, role: "pending_school" },
+      app_metadata: { gwiza_server_provisioned: true },
     });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });
       if (/request awaiting review|already has an account/i.test(error.message)) return sendJson(response, 409, { error: "This school already has a request or account. Contact Joseph if you need help." });
-      console.error("Could not create a pending school account.", error.message);
+      console.error("Could not create a pending school account.", { code: error.code, message: error.message });
+      if (/database error creating new user/i.test(error.message)) {
+        return sendJson(response, 500, { error: "Supabase's auth trigger rejected the school request. Apply migration 202612030003_server_provisioning_marker.sql, then retry." });
+      }
       return sendJson(response, 400, { error: `Supabase could not create the school request: ${error.message}` });
     }
     if (!data.user) return sendJson(response, 500, { error: "Supabase did not return the school request account." });

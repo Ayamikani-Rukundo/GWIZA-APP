@@ -5,7 +5,7 @@ GWIZA is a school-connected peer-support platform with an installable web/PWA cl
 ## Deploy and configure
 
 1. Copy `.env.example` to `.env.local` and set the Supabase project URL and public anon key. Keep `SUPABASE_SERVICE_ROLE_KEY` server-only; never add it to a `VITE_` or `EXPO_PUBLIC_` variable.
-2. Apply outstanding SQL migrations in `supabase/migrations/` in filename order. This workflow requires `202612030001_school_care_workflow.sql` and `202612030002_school_approval_without_email.sql`, after `202611300005_account_security.sql`.
+2. Apply outstanding SQL migrations in `supabase/migrations/` in filename order. This workflow requires `202612030001_school_care_workflow.sql`, `202612030002_school_approval_without_email.sql`, and `202612030003_server_provisioning_marker.sql`, after `202611300005_account_security.sql`.
 3. On Vercel, add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the server-only `SUPABASE_SERVICE_ROLE_KEY`. The API helper accepts `SUPABASE_URL` / `SUPABASE_ANON_KEY` as server-side alternatives. Redeploy after adding or changing variables.
 4. Joseph's existing administrator account is not created by these migrations. On a new Supabase project only, provision the administrator with `npm run bootstrap:admin` and a private, temporary `ADMIN_PASSWORD`; do not rerun this on an existing account unless you intend to reset its password.
 
@@ -17,6 +17,8 @@ For local web development, run `npm install`, then `npm run dev`. The Vite serve
 - **Students:** there is no public student sign-up. The school creates a student login and shares the temporary credentials privately. Students can update their profile and password after signing in.
 - **Psychologists:** Joseph creates verified psychologist accounts directly and shares the credentials privately. No invite code or verification email is used for these accounts. Psychologists can update their profiles and passwords.
 - **Administrator:** the existing Joseph account reviews school requests, manages schools and psychologists, records psychologist payments, reviews system-level analytics, and has a school Danger Zone for permanent deletion of the school and associated accounts. School approval is a manual identity check by Joseph using a trusted contact channel; an email address entered on the form is not itself proof of identity. Configure `SUPABASE_SERVICE_ROLE_KEY` on Vercel for these protected account-management APIs and server-side school account creation.
+
+The server-provisioning migration authorizes server-created accounts using a protected Supabase `app_metadata.gwiza_server_provisioned` marker rather than a request JWT role claim. Apply it before redeploying the API; the server routes and administrator bootstrap script set this marker when creating accounts.
 
 ## Care, privacy, and integrations
 

@@ -60,7 +60,8 @@ if (existing) {
   const { error } = await client.auth.admin.updateUserById(existing.id, {
     password,
     email_confirm: true,
-    user_metadata: { ...existing.user_metadata, display_name: "GWIZA Administrator", school: null, role: "other" },
+    user_metadata: { ...existing.user_metadata, display_name: "GWIZA Administrator", school: null, role: "admin" },
+    app_metadata: { ...existing.app_metadata, gwiza_server_provisioned: true },
   });
   if (error) throw new Error(`Could not update the administrator account: ${error.message}`);
 } else {
@@ -68,7 +69,8 @@ if (existing) {
     email,
     password,
     email_confirm: true,
-    user_metadata: { display_name: "GWIZA Administrator", school: null, role: "other" },
+    user_metadata: { display_name: "GWIZA Administrator", school: null, role: "admin" },
+    app_metadata: { gwiza_server_provisioned: true },
   });
   if (error) throw new Error(`Could not create the administrator account: ${error.message}`);
   userId = data.user.id;

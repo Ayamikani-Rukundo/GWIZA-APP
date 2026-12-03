@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, CalendarDays, Check,
+  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, CalendarDays, Check, ChevronDown,
   CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
   FileDown, Flame, Forward, Heart, LogOut, Menu, MessageCircle, Moon,
   LayoutDashboard, MoreHorizontal, Pencil, Plus, Search, Send, Settings, ShieldCheck, Smile,
@@ -205,10 +205,37 @@ function Landing({
   const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [schoolSearch, setSchoolSearch] = useState("");
+  const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
+  const [activeSchoolIndex, setActiveSchoolIndex] = useState(-1);
   const [form, setForm] = useState({ email: "", password: "", name: "" });
   const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim();
   const selectedSchool = schools.find((school) => school.id === selectedSchoolId) ?? null;
   const visibleSchools = schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase()));
+
+  function chooseSchool(id: string) {
+    const school = schools.find((option) => option.id === id);
+    setSelectedSchoolId(id);
+    setSchoolSearch(school?.name ?? "Other / not listed");
+    setSchoolMenuOpen(false);
+    setActiveSchoolIndex(-1);
+  }
+
+  function handleSchoolKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSchoolMenuOpen(true);
+      setActiveSchoolIndex((current) => Math.min(current + 1, visibleSchools.length));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSchoolMenuOpen(true);
+      setActiveSchoolIndex((current) => current <= 0 ? visibleSchools.length : current - 1);
+    } else if (event.key === "Escape") {
+      setSchoolMenuOpen(false);
+    } else if (event.key === "Enter" && schoolMenuOpen) {
+      event.preventDefault();
+      chooseSchool(visibleSchools[Math.max(activeSchoolIndex, 0)]?.id ?? "other");
+    }
+  }
 
   useEffect(() => {
     if (mode !== "signup" || !supabase) return;
@@ -353,23 +380,76 @@ function Landing({
           </div>
           {mode === "signin" && <div className="signin-audience" aria-label="Choose account type">
             {([["student", "Student"], ["school", "School"], ["professional", "Psychologist / Admin"]] as const).map(([key, label]) =>
-              <button type="button" className={signInAudience === key ? "active" : ""} key={key} onClick={() => setSignInAudience(key)}>{label}</button>)}
+              <button type="button" className={`audience-${key} ${signInAudience === key ? "active" : ""}`} key={key} onClick={() => setSignInAudience(key)}>{label}</button>)}
           </div>}
           <form className="auth-form" onSubmit={(event) => void submit(event)}>
             {mode === "signup" && (
               <>
                 <label>Your full name<input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="School account manager" required maxLength={70} /></label>
-                <label>Find your participating school<input type="search" value={schoolSearch} onChange={(event) => {
-                  const value = event.target.value;
-                  setSchoolSearch(value);
-                  if (selectedSchool && !selectedSchool.name.toLowerCase().includes(value.trim().toLowerCase())) setSelectedSchoolId("");
-                }} placeholder="Type a school name to filter" /></label>
-                <small className="school-search-hint">{visibleSchools.length ? `${visibleSchools.length} participating school${visibleSchools.length === 1 ? "" : "s"} match. Choose one below.` : "No participating schools match that search. Select Other / not listed below to contact GWIZA."}</small>
-                <label>Choose a school<select value={selectedSchoolId} onChange={(event) => setSelectedSchoolId(event.target.value)} required>
-                  <option value="">Select a school</option>
-                  {visibleSchools.map((school) => <option value={school.id} key={school.id}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}{school.is_registered ? " · Already registered" : school.is_pending ? " · Approval pending" : ""}</option>)}
-                  <option value="other">Other / not listed</option>
-                </select></label>
+                <div className="school-combobox" onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    window.setTimeout(() => setSchoolMenuOpen(false), 0);
+                  }
+                }}>
+                  <label htmlFor="school-choice">Participating school</label>
+                  <div className="school-combobox-control">
+                    <Search size={15} aria-hidden="true" />
+                    <input
+                      id="school-choice"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={schoolMenuOpen}
+                      aria-controls="school-choice-list"
+                      aria-activedescendant={schoolMenuOpen && activeSchoolIndex >= 0 ? `school-option-${activeSchoolIndex}` : undefined}
+                      value={schoolSearch}
+                      onFocus={() => setSchoolMenuOpen(true)}
+                      onKeyDown={handleSchoolKeyDown}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setSchoolSearch(value);
+                        setActiveSchoolIndex(-1);
+                        setSchoolMenuOpen(true);
+                        if (selectedSchool && selectedSchool.name !== value) setSelectedSchoolId("");
+                        if (selectedSchoolId === "other") setSelectedSchoolId("");
+                      }}
+                      placeholder="Type or choose a school"
+                      autoComplete="off"
+                      required
+                    />
+                    <button type="button" aria-label={schoolMenuOpen ? "Close school list" : "Open school list"} onMouseDown={(event) => event.preventDefault()} onClick={() => setSchoolMenuOpen((open) => !open)}>
+                      <ChevronDown size={15} />
+                    </button>
+                  </div>
+                  {schoolMenuOpen && <div className="school-combobox-list" id="school-choice-list" role="listbox" aria-label="Participating schools">
+                    {visibleSchools.map((school, index) => <button
+                      id={`school-option-${index}`}
+                      key={school.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selectedSchoolId === school.id}
+                      className={activeSchoolIndex === index ? "highlighted" : ""}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setActiveSchoolIndex(index)}
+                      onClick={() => chooseSchool(school.id)}
+                    >
+                      <span>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}</span>
+                      {(school.is_registered || school.is_pending) && <small>{school.is_registered ? "Already registered" : "Awaiting approval"}</small>}
+                    </button>)}
+                    {!visibleSchools.length && <p className="school-combobox-empty">No participating schools match that search.</p>}
+                    <button
+                      id={`school-option-${visibleSchools.length}`}
+                      type="button"
+                      role="option"
+                      aria-selected={selectedSchoolId === "other"}
+                      className={activeSchoolIndex === visibleSchools.length ? "highlighted" : ""}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setActiveSchoolIndex(visibleSchools.length)}
+                      onClick={() => chooseSchool("other")}
+                    >
+                      <span>Other / not listed</span><small>Ask GWIZA to add your school</small>
+                    </button>
+                  </div>}
+                </div>
                 {selectedSchool?.is_registered && <p className="school-registration-note">This school already has an account. Sign in with the registered school email, or contact GWIZA if you need help.</p>}
                 {selectedSchool?.is_pending && <p className="school-registration-note">This school already has a request awaiting Joseph's review. Contact GWIZA if you need help.</p>}
                 {selectedSchoolId === "other" && <p className="school-registration-note">GWIZA is currently onboarding the participating schools listed here. Please contact the GWIZA team to request that another school be added.</p>}
@@ -598,14 +678,14 @@ function Workspace({
         <div className="side-nav">
           <span className="nav-caption">YOUR SPACE</span>
           {nav.map(({ key, label, icon: Icon }) => (
-            <button key={key} className={`nav-item ${view === key ? "active" : ""}`} onClick={() => { setView(key); setActiveConversation(null); setMobileNav(false); }}>
+            <button key={key} className={`nav-item nav-${key} ${view === key ? "active" : ""}`} onClick={() => { setView(key); setActiveConversation(null); setMobileNav(false); }}>
               <Icon size={17} /><span>{label}</span>{key === "checkin" && <span className="nav-new">TODAY</span>}
             </button>
           ))}
         </div>
         <div className="sidebar-lower">
           <div className="sidebar-help"><Heart size={16} /><span><b>Need a moment?</b><small>Your pace is the right pace.</small></span></div>
-          <button className="nav-item" onClick={() => { setView("settings"); setActiveConversation(null); }}><Settings size={17} /><span>Profile & settings</span></button>
+          <button className="nav-item nav-settings" onClick={() => { setView("settings"); setActiveConversation(null); }}><Settings size={17} /><span>Profile & settings</span></button>
           <button className="nav-item theme-nav" onClick={onToggleTheme} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>
             {dark ? <Sun size={17} /> : <Moon size={17} />}
             <span>Appearance</span><small>{dark ? "Dark" : "Light"}</small>
@@ -759,7 +839,7 @@ function SchoolPortal({ profile, onNotice }: { profile: Profile; onNotice: (mess
 
   const colors = ["#2583d8", "#33ae83", "#aa72df", "#ec9c42", "#e36c83"];
   return <section className="content-page school-page">
-    <div className="page-heading"><div><span className="eyebrow"><ShieldCheck size={13} /> PARTICIPATING SCHOOL</span><h1>{profile.school || "School overview"}<span className="heading-period">.</span></h1><p>Student wellbeing trends and account management for your school.</p></div><button className="soft-button print-button" onClick={() => window.print()}><FileDown size={15} /> Print report</button></div>
+    <div className="page-heading"><div><span className="eyebrow"><ShieldCheck size={13} /> PARTICIPATING SCHOOL</span><h1>{profile.school || "School overview"}<span className="heading-period">.</span></h1><p>Student wellbeing and account management.</p></div><button className="soft-button print-button" onClick={() => window.print()}><FileDown size={15} /> Print report</button></div>
     <div className="school-metrics">
       <article><span>STUDENTS</span><b>{students.length}</b><small>Active student accounts</small></article>
       <article><span>CHECK-INS</span><b>{metrics.checkins ?? 0}</b><small>Past 30 days</small></article>
@@ -1139,7 +1219,7 @@ function HomeDashboard({ profile, professionals, onlineIds, onNavigate, onOpenPr
         <div>
           <span className="eyebrow"><Sparkles size={12} /> YOUR SPACE, AT YOUR PACE</span>
           <h1>{greeting}, {firstName}<span className="heading-period">.</span></h1>
-          <p>A gentle look at your week. Your check-ins are for you—not a grade.</p>
+          <p>Your week, at a glance.</p>
         </div>
         <div className="home-date"><CalendarDays size={15} />{new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" }).format(today)}</div>
       </header>
@@ -1147,10 +1227,10 @@ function HomeDashboard({ profile, professionals, onlineIds, onNavigate, onOpenPr
       <section className="home-hero">
         <div className="home-hero-copy">
           <span className="home-hero-kicker"><span /> A LITTLE CARE, EVERY DAY</span>
-          <h2>{todayMood ? `You checked in as ${todayMood.label.toLowerCase()} today.` : "Make a little room for how today feels."}</h2>
-          <p>{todayMood ? "Thanks for taking a moment for yourself. You can revisit your check-in whenever you need." : "A quick, private check-in can help you notice what you need—no pressure to have the perfect words."}</p>
+          <h2>{todayMood ? `Today: ${todayMood.label.toLowerCase()}.` : "A moment for how today feels."}</h2>
+          <p>{todayMood ? "Your private check-in is saved." : "One private check-in. No pressure."}</p>
           <button className="home-hero-button" onClick={() => onNavigate("checkin")}>
-            {todayMood ? "View today's check-in" : "Check in today"} <ArrowRight size={15} />
+            {todayMood ? "Open check-in" : "Check in"} <ArrowRight size={15} />
           </button>
         </div>
         <div className="home-hero-art" aria-hidden="true">
@@ -1301,9 +1381,9 @@ function Messages({
   return (
     <div className={`messages-layout ${active ? "conversation-open" : ""}`}>
       <section className="conversation-list">
-        <div className="page-heading compact-heading"><div><span className="eyebrow">YOUR SUPPORT SPACE</span><h1>Messages<span className="heading-period">.</span></h1></div><button className="primary-icon-button" onClick={() => setShowNewGroup(true)} title="Create a group"><Plus size={19} /></button></div>
-        <div className="list-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a conversation" /></div>
-        <div className="online-label"><span className="online-dot" /> YOUR CONVERSATIONS <span className="list-count">{visible.length}</span></div>
+        <div className="page-heading compact-heading"><div><h1>Chats<span className="heading-period">.</span></h1></div><button className="primary-icon-button" onClick={() => setShowNewGroup(true)} title="Create a group"><Plus size={19} /></button></div>
+        <div className="list-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search chats" /></div>
+        <div className="online-label">CHATS <span className="list-count">{visible.length}</span></div>
         <div className="conversation-scroll">
           {loading && <div className="subtle-empty">Loading your space…</div>}
           {!loading && visible.map((conversation) => {
@@ -1323,7 +1403,7 @@ function Messages({
                   aria-label={`Open ${conversation.title ?? (conversation.kind === "anonymous" ? "anonymous circle" : "conversation")}`}
                 >
                   <div className={`conversation-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={19} /> : initials(conversation.title ?? "Group")}</div>
-                  <div className="conversation-details"><b>{conversation.title ?? (conversation.kind === "anonymous" ? "The anonymous circle" : "Support group")}</b><small>{conversation.kind === "anonymous" ? "Anonymous · just listen or share" : conversation.kind === "group" ? "Group conversation" : "Private conversation"}</small></div>
+                  <div className="conversation-details"><b>{conversation.title ?? (conversation.kind === "anonymous" ? "The anonymous circle" : "Support group")}</b><small>{conversation.kind === "anonymous" ? "Anonymous group" : conversation.kind === "group" ? "Group chat" : "Private chat"}</small></div>
                   <span className="conversation-time">{conversation.kind === "anonymous" ? "SAFE" : ""}</span>
                 </button>
                 {canDelete && <button className="conversation-more" onClick={() => setActionConversationId(actionConversationId === conversation.id ? "" : conversation.id)} aria-label="Conversation actions" title="Conversation actions"><MoreHorizontal size={17} /></button>}
@@ -1343,14 +1423,14 @@ function Messages({
               </div>
             );
           })}
-          {!loading && !visible.length && <div className="subtle-empty">{conversations.length ? "No conversations match that search." : "Your anonymous support circle will appear here."}</div>}
+          {!loading && !visible.length && <div className="subtle-empty">{conversations.length ? "No chats match." : "No chats yet."}</div>}
         </div>
         <div className="list-divider" />
         <div className="online-label">VERIFIED PSYCHOLOGISTS</div>
         <div className="people-mini-list">
           {psychologists.slice(0, 4).map((person) => (
             <button className="person-row" key={person.id} onClick={() => onOpenPerson(person)}>
-              <div className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div>
+              <span className="avatar-status-wrap"><span className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}</span>{onlineIds.has(person.id) && <i className="status-dot" aria-label="Online" />}</span>
               <span className="person-name">{person.display_name}</span>
               <span className="person-role">{onlineIds.has(person.id) ? "Online now" : "Verified psychologist"}</span>
             </button>
@@ -1361,17 +1441,16 @@ function Messages({
         <div className="people-mini-list">
           {communityMembers.slice(0, 4).map((person) => (
             <button className="person-row" key={person.id} onClick={() => onOpenPerson(person)}>
-              <div className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${onlineIds.has(person.id) ? "" : "offline-dot"}`} /></div>
+              <span className="avatar-status-wrap"><span className="avatar avatar-mini">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}</span>{onlineIds.has(person.id) && <i className="status-dot" aria-label="Online" />}</span>
               <span className="person-name">{person.display_name}</span>
               <span className="person-role">{onlineIds.has(person.id) ? "Online now" : "Community member"}</span>
             </button>
           ))}
           {!communityMembers.length && <div className="subtle-empty">No community members are listed yet.</div>}
         </div>
-        <p className="peer-note">Peer support helps us listen to each other. Psychologists can offer professional care.</p>
       </section>
-      {active ? <ChatWindow key={active.id} profile={profile} conversation={active} conversations={conversations} onBack={() => setActive(null)} /> : (
-        <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><span className="eyebrow">A LITTLE SPACE, JUST FOR YOU</span><h2>Start with a hello.<br /><span>Or just listen.</span></h2><p>Choose a conversation or reach out to someone from your community. Your words are yours to share.</p><button className="soft-button" onClick={() => void refresh(true)}><Compass size={15} /> Refresh conversations</button><div className="chat-tip"><ShieldCheck size={15} /><span>Take your time. You never have to share more than feels right.</span></div></section>
+      {active ? <ChatWindow key={active.id} profile={profile} conversation={active} conversations={conversations} onlineIds={onlineIds} onBack={() => setActive(null)} /> : (
+        <section className="chat-placeholder"><div className="placeholder-art"><div className="placeholder-orbit orbit-one" /><div className="placeholder-orbit orbit-two" /><div className="placeholder-center"><MessageCircle size={27} /></div><span className="float-dot dot-one" /><span className="float-dot dot-two" /></div><h2>Select a chat</h2><button className="soft-button" onClick={() => void refresh(true)}><Compass size={15} /> Refresh</button></section>
       )}
       {showNewGroup && <NewGroup people={people} profile={profile} onClose={() => setShowNewGroup(false)} onCreated={(conversation) => { setShowNewGroup(false); setActive(conversation); void refresh(); }} onNotice={onNotice} />}
       <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
@@ -1380,11 +1459,12 @@ function Messages({
 }
 
 function ChatWindow({
-  profile, conversation, conversations, onBack,
+  profile, conversation, conversations, onlineIds, onBack,
 }: {
   profile: Profile;
   conversation: Conversation;
   conversations: Conversation[];
+  onlineIds: Set<string>;
   onBack: () => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -1646,6 +1726,7 @@ function ChatWindow({
   }
 
   const title = conversation.kind === "anonymous" ? "The anonymous circle" : conversation.title || "Support conversation";
+  const peerOnline = conversation.kind === "direct" && Object.keys(members).some((memberId) => memberId !== profile.id && onlineIds.has(memberId));
   const destinations = conversations.filter((item) => item.id !== conversation.id);
   const addEmoji = (emoji: string) => {
     setDraft((current) => `${current}${emoji}`);
@@ -1656,13 +1737,12 @@ function ChatWindow({
       <header className="chat-header">
         <button className="icon-button chat-back" onClick={onBack} aria-label="Back to conversations"><ArrowLeft size={18} /></button>
         <div className={`conversation-avatar chat-header-avatar ${conversation.kind === "anonymous" ? "anon-avatar" : ""}`}>{conversation.kind === "anonymous" ? <ShieldCheck size={17} /> : initials(title)}</div>
-        <div className="chat-title"><b>{title}</b><small><span className="online-dot" /> {conversation.kind === "anonymous" ? "You are sharing anonymously" : "A private, supportive space"}</small></div>
+        <div className="chat-title"><b>{title}</b><small>{peerOnline && <span className="online-dot" />} {conversation.kind === "anonymous" ? "Anonymous" : conversation.kind === "group" ? "Group chat" : peerOnline ? "Online" : "Private chat"}</small></div>
       </header>
-      {conversation.kind === "anonymous" && <div className="anonymous-banner"><ShieldCheck size={15} /> Your identity is hidden from other members in this circle. Be kind and keep each other’s stories private.</div>}
+      {conversation.kind === "anonymous" && <div className="anonymous-banner"><ShieldCheck size={14} /> Anonymous chat · keep this space private.</div>}
       <div className="chat-messages">
-        <div className="chat-day-label">A SPACE FOR HONEST CONVERSATION</div>
         {loading && <div className="subtle-empty">Loading messages…</div>}
-        {!loading && messages.length === 0 && <div className="chat-empty-state"><div className="empty-icon"><Heart size={20} /></div><b>This space is yours, too.</b><p>When you feel ready, you can start with one small thought.</p></div>}
+        {!loading && messages.length === 0 && <div className="chat-empty-state">No messages yet</div>}
         {messages.map((message, index) => {
           const mine = myMessageIds.has(message.id);
           const previous = messages[index - 1];
@@ -1742,8 +1822,7 @@ function ChatWindow({
       {replyTo && <div className="replying-to"><CornerUpLeft size={14} /><span><b>Replying to {myMessageIds.has(replyTo.id) ? "your message" : "a message"}</b><small>{replyTo.body}</small></span><button className="icon-button" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={15} /></button></div>}
       <form className="message-composer" onSubmit={(event) => void send(event)}>
         <button type="button" className={`composer-emoji ${emojiPickerId === "composer" ? "selected" : ""}`} onClick={() => setEmojiPickerId(emojiPickerId === "composer" ? "" : "composer")} aria-label="Choose an emoji"><Smile size={19} /></button>
-        <input aria-label="Write a message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Write what feels right…" maxLength={4000} />
-        <span className="composer-hint">Only share what feels safe to share.</span>
+        <input aria-label="Write a message" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Message" maxLength={4000} />
         <button className="send-button" type="submit" disabled={!draft.trim() || busy} aria-label="Send message"><Send size={17} /></button>
       </form>
       {emojiPickerId === "composer" && <div className="composer-emoji-picker" aria-label="Choose an emoji">{messageEmojis.map((emoji) => <button key={emoji} onClick={() => addEmoji(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>}
@@ -1797,8 +1876,8 @@ function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds
     const online = onlineIds.has(person.id);
     return <article className={`community-card ${professional ? "professional-community-card" : ""}`} key={person.id}>
       <div className="community-card-top">
-        <div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<span className={`status-dot ${online ? "" : "offline-dot"}`} /></div>
-        <span className="community-card-tag">{professional ? <><ShieldCheck size={12} /> Verified psychologist</> : <><span className={`online-dot ${online ? "" : "offline-dot"}`} /> {online ? "Online" : "Community member"}</>}</span>
+        <div className="avatar-status-wrap avatar-large-wrap"><div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}</div>{online && <i className="status-dot" aria-label="Online" />}</div>
+        <span className="community-card-tag">{professional ? <><ShieldCheck size={12} /> Verified psychologist</> : online ? "Online" : "Community member"}</span>
       </div>
       <h3>{person.display_name}</h3><span className="person-school">{person.school || (professional ? "Verified GWIZA professional" : "GWIZA community")}</span>
       <button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> {professional ? "Connect privately" : "Say hello"}</button>
@@ -2207,7 +2286,6 @@ function AdminPortal() {
   const [message, setMessage] = useState("");
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [period, setPeriod] = useState(30);
-  const [report, setReport] = useState(false);
   const [adminTab, setAdminTab] = useState<"overview" | "schools" | "care" | "community">("overview");
   const moodSchoolNames = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
   const filteredMoods = useMemo(() => moods.filter((item) => filterSchool === "all" || item.school === filterSchool), [moods, filterSchool]);
@@ -2352,16 +2430,10 @@ function AdminPortal() {
     else { setPaymentAmount(""); setMessage("Monthly payment record added."); }
     setBusy(false);
   }
-  function printReport() {
-    setAdminTab("overview");
-    setReport(true);
-    window.setTimeout(() => window.print(), 250);
-  }
   return (
-    <section className={`content-page admin-page ${report ? "print-report" : ""}`}>
+    <section className="content-page admin-page">
       <div className="page-heading admin-heading">
-        <div><span className="eyebrow"><ShieldCheck size={13} /> ADMINISTRATOR WORKSPACE</span><h1>Steady support,<br />informed care<span className="heading-period">.</span></h1><p>Manage the community and review anonymous wellbeing patterns.</p></div>
-        <button className="soft-button print-button" onClick={printReport}><FileDown size={15} /> Print school report</button>
+        <div><span className="eyebrow"><ShieldCheck size={13} /> ADMINISTRATOR WORKSPACE</span><h1>System overview<span className="heading-period">.</span></h1><p>Manage schools, accounts, and care activity.</p></div>
       </div>
       {message && <div className="form-message success" role="status">{message}</div>}
       <nav className="admin-tabs" aria-label="Administrator sections">
