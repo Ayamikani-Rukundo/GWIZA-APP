@@ -847,7 +847,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .app-shell[data-view="chats"] .workspace-main { height: calc(100dvh - 49px); min-height: 0; overflow: hidden; }
   .app-shell[data-view="chats"] .messages-layout { min-height: 0; }
   .messages-layout { display: block; height: calc(100dvh - 49px); min-height: 500px; }
-  .conversation-list { height: 100%; border-right: 0; }
+  .conversation-list { width: min(100%, 420px); height: 100%; margin-inline: auto; border-right: 0; }
   .conversation-list .page-heading { padding-top: 18px; }
   .conversation-scroll { max-height: 40%; }
   .people-mini-list { max-height: 24%; }
