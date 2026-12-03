@@ -173,10 +173,10 @@ export default function App() {
             <View style={[styles.card, styles.pageContent]}>
               <Text style={styles.eyebrow}>SCHOOL ACCESS REVIEW</Text>
               <Text style={styles.pageTitle}>Request received</Text>
-              <Text style={styles.smallMuted}>Joseph will verify the request with the school before enabling access. No confirmation email or code is needed.</Text>
+              <Text style={styles.smallMuted}>The GWIZA administrator will verify the request with the school before enabling access. No confirmation email or code is needed.</Text>
               <Text style={styles.label}>SCHOOL</Text><Text style={styles.chatName}>{profile.school ?? "Participating school"}</Text>
               <Text style={styles.label}>REQUEST EMAIL</Text><Text style={styles.chatName}>{session.user.email}</Text>
-              <Text style={styles.smallMuted}>After approval, sign in with the email and password you chose. Joseph should verify your request using a known school contact.</Text>
+              <Text style={styles.smallMuted}>After approval, sign in with the email and password you chose. The GWIZA administrator should verify your request using a known school contact.</Text>
               <Pressable style={styles.primary} onPress={() => void backend!.auth.signOut()}><Text style={styles.primaryText}>Sign out</Text></Pressable>
             </View>
           </View>
@@ -281,13 +281,13 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
         if (schoolId === "other") throw new Error("GWIZA is currently onboarding the participating schools listed here. Contact the GWIZA team to request another school.");
         if (!selectedSchool) throw new Error("Choose a participating school from the list.");
         if (selectedSchool.is_registered) throw new Error("This school already has a GWIZA account. Sign in with that email or contact the GWIZA administrator.");
-        if (selectedSchool.is_pending) throw new Error("This school already has a request awaiting Joseph's review.");
+        if (selectedSchool.is_pending) throw new Error("This school already has a request awaiting the GWIZA administrator's review.");
         const result = await mobilePublicApiPost("/api/school/request-registration", {
           displayName: name.trim(), email: email.trim(), password, schoolId,
         });
         setPassword("");
         setMode("signin");
-        Alert.alert("Request submitted", `${result?.schoolName ?? selectedSchool.name} is awaiting Joseph's review. No verification email or code is required. Sign in with these credentials after approval.`);
+        Alert.alert("Request submitted", `${result?.schoolName ?? selectedSchool.name} is awaiting the GWIZA administrator's review. No verification email or code is required. Sign in with these credentials after approval.`);
       }
     } catch (reason) { onError(reason instanceof Error ? reason.message : "Unable to sign in. Please try again."); }
     finally { setBusy(false); }
@@ -351,7 +351,7 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
             </View>
             {schoolId === "other" && <Text style={styles.errorText}>GWIZA is currently onboarding the listed schools. Contact the GWIZA team to request another school.</Text>}
             {selectedSchool?.is_registered && <Text style={styles.errorText}>This school already has an account. Sign in or contact the GWIZA administrator.</Text>}
-            {selectedSchool?.is_pending && <Text style={styles.errorText}>This school already has a request awaiting Joseph's review.</Text>}
+            {selectedSchool?.is_pending && <Text style={styles.errorText}>This school already has a request awaiting the GWIZA administrator's review.</Text>}
           </>}
           <Field label="Email address" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" styles={styles} />
           <View style={styles.passwordLabel}><Text style={styles.label}>Password</Text><Pressable onPress={() => setShowPassword(!showPassword)}><Text style={styles.showPassword}>{showPassword ? "Hide" : "Show"}</Text></Pressable></View>
@@ -360,7 +360,7 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
           <Pressable style={[styles.primary, busy && styles.disabled]} onPress={() => void submit()} disabled={busy || (mode === "signup" && (selectedSchool?.is_registered || selectedSchool?.is_pending))}>
             {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{mode === "signin" ? "Sign in to your space" : "Request school access"}   →</Text>}
           </Pressable>
-          {mode === "signin" && <Text style={styles.smallMuted}>{audience === "student" ? "Student accounts are created by participating schools." : audience === "school" ? "Joseph reviews school access requests. No email code is used." : "Joseph creates psychologist and administrator accounts."}</Text>}
+          {mode === "signin" && <Text style={styles.smallMuted}>{audience === "student" ? "Student accounts are created by participating schools." : audience === "school" ? "The GWIZA administrator reviews school access requests. No email code is used." : "The GWIZA administrator creates psychologist and administrator accounts."}</Text>}
         </View>
         <Text style={styles.safetyText}>GWIZA supports wellbeing but does not diagnose or replace professional or emergency care.</Text>
       </ScrollView>

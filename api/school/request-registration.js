@@ -30,8 +30,8 @@ export default async function handler(request, response) {
       .maybeSingle();
     if (schoolError) throw schoolError;
     if (!school?.active) return sendJson(response, 404, { error: "That participating school is unavailable." });
-    if (school.registered_user_id) return sendJson(response, 409, { error: "This school already has a GWIZA account. Sign in with that account or contact Joseph." });
-    if (school.pending_user_id) return sendJson(response, 409, { error: "This school already has a request awaiting Joseph's review." });
+    if (school.registered_user_id) return sendJson(response, 409, { error: "This school already has a GWIZA account. Sign in with that account or contact the GWIZA administrator." });
+    if (school.pending_user_id) return sendJson(response, 409, { error: "This school already has a request awaiting the GWIZA administrator's review." });
 
     const { data, error } = await createProvisionedAuthUser(serviceClient, {
       email,
@@ -41,7 +41,7 @@ export default async function handler(request, response) {
     }, { role: "pending_school", schoolId });
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });
-      if (/request awaiting review|already has an account/i.test(error.message)) return sendJson(response, 409, { error: "This school already has a request or account. Contact Joseph if you need help." });
+      if (/request awaiting review|already has an account/i.test(error.message)) return sendJson(response, 409, { error: "This school already has a request or account. Contact the GWIZA administrator if you need help." });
       if (/database error creating new user/i.test(error.message)) {
         const reference = randomUUID();
         console.error("Supabase rejected a pending school account in its auth database trigger.", {

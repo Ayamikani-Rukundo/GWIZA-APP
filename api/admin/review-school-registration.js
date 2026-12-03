@@ -20,7 +20,10 @@ export default async function handler(request, response) {
     if (action === "approve") {
       const { error } = await auth.userClient.rpc("approve_school_registration", { target_school_id: schoolId });
       if (error) {
-        console.error("School registration approval failed.", error.message);
+        console.error("School registration approval failed.", { code: error.code, message: error.message });
+        if (/School access is created during registration/i.test(error.message)) {
+          return sendJson(response, 409, { error: "School approval is blocked by the database role guard. Apply migration 202612030005_school_approval_role_guard.sql, then retry." });
+        }
         return sendJson(response, 409, { error: "The school request could not be approved. Refresh the school list and try again." });
       }
       return sendJson(response, 200, { ok: true });

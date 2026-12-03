@@ -169,10 +169,10 @@ export default function App() {
         <img src="/gwiza-logo.png" alt="" />
         <span className="eyebrow">SCHOOL ACCESS REVIEW</span>
         <h1>Request received<span>.</span></h1>
-        <p>Joseph will verify the request with the school before enabling access. No confirmation email or code is needed.</p>
+        <p>The GWIZA administrator will verify the request with the school before enabling access. No confirmation email or code is needed.</p>
         <div><small>School</small><b>{profile.school || "Participating school"}</b></div>
         <div><small>Request email</small><b>{session.user.email}</b></div>
-        <p className="pending-approval-hint">After approval, sign in with the email and password you chose. For your safety, Joseph should verify the request using a known school contact—not details from this request alone.</p>
+        <p className="pending-approval-hint">After approval, sign in with the email and password you chose. For your safety, the GWIZA administrator should verify the request using a known school contact—not details from this request alone.</p>
         <button className="soft-button" onClick={() => void supabase!.auth.signOut()}>Sign out</button>
       </section>
     </main>;
@@ -266,7 +266,7 @@ function Landing({
         if (!selectedSchoolId) throw new Error("Choose a participating school to register.");
         if (!selectedSchool) throw new Error("Choose a school from the list.");
         if (selectedSchool.is_registered) throw new Error("This school already has a GWIZA account. Sign in with that account or contact the GWIZA administrator.");
-        if (selectedSchool.is_pending) throw new Error("This school already has a request awaiting Joseph's review.");
+        if (selectedSchool.is_pending) throw new Error("This school already has a request awaiting the GWIZA administrator's review.");
         const response = await fetch("/api/school/request-registration", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -286,7 +286,7 @@ function Landing({
         }
         setMode("signin");
         setForm((current) => ({ ...current, password: "" }));
-        setFormMessage(`${result?.schoolName ?? selectedSchool.name} request submitted. Joseph will verify and approve it; no confirmation email or code is required. Sign in with your chosen credentials after approval.`);
+        setFormMessage(`${result?.schoolName ?? selectedSchool.name} request submitted. The GWIZA administrator will verify and approve it; no confirmation email or code is required. Sign in with your chosen credentials after approval.`);
       }
     } catch (error) {
       setFormMessage(getErrorMessage(error));
@@ -373,7 +373,7 @@ function Landing({
         <div className="auth-content">
           <div className="auth-mark">GWIZA APP <span>peer support</span></div>
           <h2>{mode === "signin" ? "Welcome back." : "Register your school."}</h2>
-          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : "Request school access. Joseph will review it before the account is activated."}</p>
+          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : "Request school access. The GWIZA administrator will review it before the account is activated."}</p>
           <div className="auth-tabs" role="tablist">
             <button className={mode === "signin" ? "active" : ""} onClick={() => { setMode("signin"); setFormMessage(""); }}>Sign in</button>
             <button className={mode === "signup" ? "active" : ""} onClick={() => { setMode("signup"); setFormMessage(""); }}>Register school</button>
@@ -451,7 +451,7 @@ function Landing({
                   </div>}
                 </div>
                 {selectedSchool?.is_registered && <p className="school-registration-note">This school already has an account. Sign in with the registered school email, or contact GWIZA if you need help.</p>}
-                {selectedSchool?.is_pending && <p className="school-registration-note">This school already has a request awaiting Joseph's review. Contact GWIZA if you need help.</p>}
+                {selectedSchool?.is_pending && <p className="school-registration-note">This school already has a request awaiting the GWIZA administrator's review. Contact GWIZA if you need help.</p>}
                 {selectedSchoolId === "other" && <p className="school-registration-note">GWIZA is currently onboarding the participating schools listed here. Please contact the GWIZA team to request that another school be added.</p>}
               </>
             )}
@@ -463,7 +463,7 @@ function Landing({
           </form>
           {(formMessage || notice) && <div className={`form-message ${formMessage.includes("ready") || formMessage.includes("submitted") ? "success" : ""}`} role="status">{formMessage || notice}</div>}
           {!isSupabaseConfigured && <div className="setup-notice"><CircleHelp size={15} /> Add Supabase URL and anon key to <code>.env.local</code> to enable accounts and shared data.</div>}
-          {mode === "signin" && <p className="account-access-note">{signInAudience === "student" ? "Student accounts are created by participating schools." : signInAudience === "school" ? "Joseph reviews school access requests. No email code is used." : "Psychologist and administrator accounts are provisioned directly by Joseph."}</p>}
+          {mode === "signin" && <p className="account-access-note">{signInAudience === "student" ? "Student accounts are created by participating schools." : signInAudience === "school" ? "The GWIZA administrator reviews school access requests. No email code is used." : "Psychologist and administrator accounts are provisioned by the GWIZA administrator."}</p>}
           <p className="privacy-foot">Your story matters. Share only what feels right.</p>
         </div>
       </section>
