@@ -7,14 +7,15 @@ import {
   Sparkles, Sun, Trash2, Users, X,
 } from "lucide-react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
+import { createPortal } from "react-dom";
 import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
 import type { AppRole, ChatMessage, Conversation, MessageDelivery, MessageReaction, Profile } from "./supabase";
 
-type AuthMode = "signin" | "signup" | "confirm";
-type View = "home" | "chats" | "checkin" | "reflection" | "journal" | "people" | "appointments" | "school" | "psychologist" | "settings" | "admin";
+type AuthMode = "signin" | "signup";
+type View = "home" | "chats" | "checkin" | "journal" | "people" | "appointments" | "school" | "psychologist" | "settings" | "admin";
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 
-type SchoolOption = { id: string; name: string; nesa_code: string | null; is_registered: boolean };
+type SchoolOption = { id: string; name: string; nesa_code: string | null; is_registered: boolean; is_pending: boolean };
 type SignInAudience = "student" | "school" | "professional";
 
 function initials(name = "") {
@@ -24,6 +25,7 @@ function initials(name = "") {
 function roleLabel(role: AppRole) {
   if (role === "admin") return "GWIZA administrator";
   if (role === "school") return "School";
+  if (role === "pending_school") return "School request pending";
   if (role === "psychologist") return "Verified psychologist";
   if (role === "student") return "Student";
   return "Community member";
@@ -58,8 +60,8 @@ type ConfirmationRequest = {
 };
 
 function ConfirmationDialog({ request, onClose }: { request: ConfirmationRequest | null; onClose: () => void }) {
-  if (!request) return null;
-  return (
+  if (!request || typeof document === "undefined") return null;
+  return createPortal(
     <div className="confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
         <span className="confirm-icon"><Trash2 size={17} /></span>
@@ -70,7 +72,8 @@ function ConfirmationDialog({ request, onClose }: { request: ConfirmationRequest
           <button type="button" className="confirm-danger" onClick={() => { onClose(); request.onConfirm(); }}>{request.confirmLabel}</button>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -160,6 +163,20 @@ export default function App() {
   const toggleTheme = () => setDark((value) => !value);
 
   if (authLoading) return <div className="loading-screen"><div className="loading-mark">g</div><span>Making space for you…</span></div>;
+  if (session && profile?.role === "pending_school") {
+    return <main className="pending-approval-page">
+      <section className="pending-approval-card">
+        <img src="/gwiza-logo.png" alt="" />
+        <span className="eyebrow">SCHOOL ACCESS REVIEW</span>
+        <h1>Request received<span>.</span></h1>
+        <p>Joseph will verify the request with the school before enabling access. No confirmation email or code is needed.</p>
+        <div><small>School</small><b>{profile.school || "Participating school"}</b></div>
+        <div><small>Request email</small><b>{session.user.email}</b></div>
+        <p className="pending-approval-hint">After approval, sign in with the email and password you chose. For your safety, Joseph should verify the request using a known school contact—not details from this request alone.</p>
+        <button className="soft-button" onClick={() => void supabase!.auth.signOut()}>Sign out</button>
+      </section>
+    </main>;
+  }
   if (session && profile) {
     return <Workspace session={session} profile={profile} dark={dark} onToggleTheme={toggleTheme} onNotice={setNotice} notice={notice} />;
   }
@@ -188,7 +205,6 @@ function Landing({
   const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [schoolSearch, setSchoolSearch] = useState("");
-  const [confirmationCode, setConfirmationCode] = useState("");
   const [form, setForm] = useState({ email: "", password: "", name: "" });
   const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim();
   const selectedSchool = schools.find((school) => school.id === selectedSchoolId) ?? null;
@@ -218,30 +234,32 @@ function Landing({
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password });
         if (error) throw error;
-      } else if (mode === "confirm") {
-        const { error } = await supabase.auth.verifyOtp({
-          email: form.email.trim(),
-          token: confirmationCode.trim(),
-          type: "signup",
-        });
-        if (error) throw error;
-        setFormMessage("School email confirmed. Your account is ready.");
       } else {
         if (selectedSchoolId === "other") throw new Error("GWIZA is currently onboarding the participating schools listed here. Please contact the GWIZA team to request that another school be added.");
         if (!selectedSchoolId) throw new Error("Choose a participating school to register.");
         if (!selectedSchool) throw new Error("Choose a school from the list.");
         if (selectedSchool.is_registered) throw new Error("This school already has a GWIZA account. Sign in with that account or contact the GWIZA administrator.");
-        const { data, error } = await supabase.auth.signUp({
-          email: form.email.trim(),
-          password: form.password,
-          options: { data: { display_name: form.name.trim(), school_id: selectedSchoolId, role: "school" } },
+        if (selectedSchool.is_pending) throw new Error("This school already has a request awaiting Joseph's review.");
+        const response = await fetch("/api/school/request-registration", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            displayName: form.name.trim(),
+            email: form.email.trim(),
+            password: form.password,
+            schoolId: selectedSchoolId,
+          }),
         });
-        if (error) throw error;
-        if (data.session) setFormMessage("School account created. Welcome to GWIZA.");
-        else {
-          setMode("confirm");
-          setFormMessage("A confirmation code was sent to the school email. Enter it below to activate the account.");
+        const responseText = await response.text();
+        let result: { error?: string; schoolName?: string } | null = null;
+        try { result = JSON.parse(responseText) as { error?: string; schoolName?: string }; } catch {}
+        if (!response.ok) {
+          if (response.status === 404 || response.status === 405) throw new Error("The school registration API is not running on this server. Deploy the site to Vercel or run it with `vercel dev`, then try again.");
+          throw new Error(result?.error ?? `The school request failed (HTTP ${response.status}). Check the deployed API logs and server configuration.`);
         }
+        setMode("signin");
+        setForm((current) => ({ ...current, password: "" }));
+        setFormMessage(`${result?.schoolName ?? selectedSchool.name} request submitted. Joseph will verify and approve it; no confirmation email or code is required. Sign in with your chosen credentials after approval.`);
       }
     } catch (error) {
       setFormMessage(getErrorMessage(error));
@@ -327,12 +345,12 @@ function Landing({
         </div>
         <div className="auth-content">
           <div className="auth-mark">GWIZA APP <span>peer support</span></div>
-          <h2>{mode === "signin" ? "Welcome back." : mode === "confirm" ? "Confirm your school email." : "Register your school."}</h2>
-          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : mode === "confirm" ? "Enter the one-time code sent to your school email." : "Create the school account used to manage student access."}</p>
-          {mode !== "confirm" ? <div className="auth-tabs" role="tablist">
+          <h2>{mode === "signin" ? "Welcome back." : "Register your school."}</h2>
+          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : "Request school access. Joseph will review it before the account is activated."}</p>
+          <div className="auth-tabs" role="tablist">
             <button className={mode === "signin" ? "active" : ""} onClick={() => { setMode("signin"); setFormMessage(""); }}>Sign in</button>
             <button className={mode === "signup" ? "active" : ""} onClick={() => { setMode("signup"); setFormMessage(""); }}>Register school</button>
-          </div> : <button className="school-confirm-back" onClick={() => { setMode("signin"); setConfirmationCode(""); setFormMessage(""); }}>Back to sign in</button>}
+          </div>
           {mode === "signin" && <div className="signin-audience" aria-label="Choose account type">
             {([["student", "Student"], ["school", "School"], ["professional", "Psychologist / Admin"]] as const).map(([key, label]) =>
               <button type="button" className={signInAudience === key ? "active" : ""} key={key} onClick={() => setSignInAudience(key)}>{label}</button>)}
@@ -341,27 +359,31 @@ function Landing({
             {mode === "signup" && (
               <>
                 <label>Your full name<input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="School account manager" required maxLength={70} /></label>
-                <label>Find your participating school<input type="search" value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search schools by name" /></label>
+                <label>Find your participating school<input type="search" value={schoolSearch} onChange={(event) => {
+                  const value = event.target.value;
+                  setSchoolSearch(value);
+                  if (selectedSchool && !selectedSchool.name.toLowerCase().includes(value.trim().toLowerCase())) setSelectedSchoolId("");
+                }} placeholder="Type a school name to filter" /></label>
+                <small className="school-search-hint">{visibleSchools.length ? `${visibleSchools.length} participating school${visibleSchools.length === 1 ? "" : "s"} match. Choose one below.` : "No participating schools match that search. Select Other / not listed below to contact GWIZA."}</small>
                 <label>Choose a school<select value={selectedSchoolId} onChange={(event) => setSelectedSchoolId(event.target.value)} required>
                   <option value="">Select a school</option>
-                  {visibleSchools.map((school) => <option value={school.id} key={school.id}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}{school.is_registered ? " · Already registered" : ""}</option>)}
+                  {visibleSchools.map((school) => <option value={school.id} key={school.id}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}{school.is_registered ? " · Already registered" : school.is_pending ? " · Approval pending" : ""}</option>)}
                   <option value="other">Other / not listed</option>
                 </select></label>
                 {selectedSchool?.is_registered && <p className="school-registration-note">This school already has an account. Sign in with the registered school email, or contact GWIZA if you need help.</p>}
+                {selectedSchool?.is_pending && <p className="school-registration-note">This school already has a request awaiting Joseph's review. Contact GWIZA if you need help.</p>}
                 {selectedSchoolId === "other" && <p className="school-registration-note">GWIZA is currently onboarding the participating schools listed here. Please contact the GWIZA team to request that another school be added.</p>}
               </>
             )}
-            {mode === "confirm" ? <label>Confirmation code<input inputMode="numeric" autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value)} placeholder="Enter the code from your email" required /></label> : <>
-              <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" required /></label>
-              <label>Password<div className="password-wrap"><input type={showPassword ? "text" : "password"} autoComplete={mode === "signin" ? "current-password" : "new-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
-            </>}
-            <button type="submit" className="primary-button auth-submit" disabled={formBusy || (mode === "signup" && selectedSchool?.is_registered)}>
-              {formBusy ? "One moment…" : mode === "signin" ? "Sign in to your space" : mode === "confirm" ? "Confirm school email" : "Register my school"} <ArrowRight size={17} />
+            <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" required /></label>
+            <label>Password<div className="password-wrap"><input type={showPassword ? "text" : "password"} autoComplete={mode === "signin" ? "current-password" : "new-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
+            <button type="submit" className="primary-button auth-submit" disabled={formBusy || (mode === "signup" && (selectedSchool?.is_registered || selectedSchool?.is_pending))}>
+              {formBusy ? "One moment…" : mode === "signin" ? "Sign in to your space" : "Request school access"} <ArrowRight size={17} />
             </button>
           </form>
-          {(formMessage || notice) && <div className={`form-message ${formMessage.includes("ready") || formMessage.includes("Check your email") ? "success" : ""}`} role="status">{formMessage || notice}</div>}
+          {(formMessage || notice) && <div className={`form-message ${formMessage.includes("ready") || formMessage.includes("submitted") ? "success" : ""}`} role="status">{formMessage || notice}</div>}
           {!isSupabaseConfigured && <div className="setup-notice"><CircleHelp size={15} /> Add Supabase URL and anon key to <code>.env.local</code> to enable accounts and shared data.</div>}
-          {mode === "signin" && <p className="account-access-note">{signInAudience === "student" ? "Student accounts are created by participating schools." : signInAudience === "school" ? "Schools register once using a participating school email." : "Psychologist and administrator accounts are provisioned directly by Joseph."}</p>}
+          {mode === "signin" && <p className="account-access-note">{signInAudience === "student" ? "Student accounts are created by participating schools." : signInAudience === "school" ? "Joseph reviews school access requests. No email code is used." : "Psychologist and administrator accounts are provisioned directly by Joseph."}</p>}
           <p className="privacy-foot">Your story matters. Share only what feels right.</p>
         </div>
       </section>
@@ -548,7 +570,6 @@ function Workspace({
         { key: "people", label: "Community", icon: Users },
         { key: "appointments", label: "Book a session", icon: CalendarDays },
         { key: "checkin", label: "Daily check-in", icon: Heart },
-        { key: "reflection", label: "Daily reflection", icon: Sparkles },
         { key: "journal", label: "My journal", icon: BookHeart },
       ];
   const sectionLabel = nav.find((item) => item.key === view)?.label
@@ -576,10 +597,6 @@ function Workspace({
               <Icon size={17} /><span>{label}</span>{key === "checkin" && <span className="nav-new">TODAY</span>}
             </button>
           ))}
-          {profile.role === "admin" && <>
-            <span className="nav-caption nav-caption-spaced">MANAGE</span>
-            <button className={`nav-item ${view === "admin" ? "active" : ""}`} onClick={() => { setView("admin"); setActiveConversation(null); setMobileNav(false); }}><ShieldCheck size={17} /><span>Admin portal</span></button>
-          </>}
         </div>
         <div className="sidebar-lower">
           <div className="sidebar-help"><Heart size={16} /><span><b>Need a moment?</b><small>Your pace is the right pace.</small></span></div>
@@ -617,7 +634,6 @@ function Workspace({
         {view === "chats" && <Messages profile={profile} conversations={conversations} people={people} onlineIds={onlineIds} loading={loading} active={activeConversation} setActive={setActiveConversation} refresh={refresh} onNotice={onNotice} onOpenPerson={openPerson} />}
         {view === "people" && profile.role === "student" && <Community people={people} onlineIds={onlineIds} onOpen={openPerson} />}
         {view === "checkin" && profile.role === "student" && <CheckIn profile={profile} />}
-        {view === "reflection" && profile.role === "student" && <DailyReflection profile={profile} />}
         {view === "journal" && profile.role === "student" && <Journal profile={profile} />}
         {view === "settings" && <SettingsPage profile={profile} session={session} />}
         {view === "admin" && profile.role === "admin" && <AdminPortal />}
@@ -643,68 +659,15 @@ const reflectionQuestions = [
 ];
 const reflectionOptions = ["Not today", "A little", "Some of the time", "Most of the time"];
 
-function localDateString(date = new Date()) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+function normalizeReflectionAnswers(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([key, answer]) =>
+    /^\d+$/.test(key) && Number(key) < reflectionQuestions.length
+      && Number.isInteger(answer) && Number(answer) >= 0 && Number(answer) < reflectionOptions.length));
 }
 
-function DailyReflection({ profile }: { profile: Profile }) {
-  const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const today = localDateString();
-
-  useEffect(() => {
-    let active = true;
-    void supabase!.from("daily_reflections").select("answers").eq("student_id", profile.id).eq("reflection_date", today).maybeSingle()
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) setMessage(`Today's reflection could not be loaded: ${error.message}`);
-        else if (data?.answers && typeof data.answers === "object") setAnswers(data.answers as Record<string, number>);
-        setLoading(false);
-      });
-    return () => { active = false; };
-  }, [profile.id, today]);
-
-  async function saveReflection(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!profile.school_id) {
-      setMessage("Your school connection is missing. Please ask your school administrator to check your account.");
-      return;
-    }
-    if (Object.keys(answers).length !== reflectionQuestions.length) {
-      setMessage("Choose one response for each prompt before saving.");
-      return;
-    }
-    setBusy(true);
-    setMessage("");
-    const { error } = await supabase!.from("daily_reflections").upsert({
-      student_id: profile.id,
-      school_id: profile.school_id,
-      reflection_date: today,
-      answers,
-    }, { onConflict: "student_id,reflection_date" });
-    if (error) setMessage(`Your reflection was not saved: ${error.message}`);
-    else setMessage("Your private reflection is saved. Thank you for taking a moment for yourself.");
-    setBusy(false);
-  }
-
-  return <section className="content-page reflection-page">
-    <div className="page-heading"><div><span className="eyebrow">A PRIVATE DAILY PAUSE</span><h1>How has today felt?<span className="heading-period">.</span></h1><p>Choose what feels closest. These prompts are for reflection, not a diagnosis or a test.</p></div><div className="page-heading-art"><Sparkles size={23} /></div></div>
-    <div className="reflection-safety"><ShieldCheck size={16} /><span>Your answers are private to you. Your school only receives anonymous, combined patterns when the group is large enough; no individual answers or notes are shared.</span></div>
-    <form className="reflection-list" onSubmit={(event) => void saveReflection(event)}>
-      {reflectionQuestions.map((question, index) => <fieldset className="reflection-question" key={question}>
-        <legend><span>{String(index + 1).padStart(2, "0")}</span>{question}</legend>
-        <div className="reflection-options">{reflectionOptions.map((option, value) => <label key={option} className={answers[String(index)] === value ? "selected" : ""}>
-          <input type="radio" name={`reflection-${index}`} checked={answers[String(index)] === value} onChange={() => setAnswers((current) => ({ ...current, [String(index)]: value }))} />
-          <span>{option}</span>
-        </label>)}</div>
-      </fieldset>)}
-      <div className="reflection-submit"><div><b>No total score is calculated.</b><small>If any answer brings up something difficult, you can speak with someone you trust or request support from a GWIZA psychologist.</small></div><button className="primary-button" disabled={busy || loading}>{busy ? "Saving…" : "Save today's reflection"} <ArrowRight size={15} /></button></div>
-      {message && <p className="inline-feedback" role="status">{message}</p>}
-    </form>
-    <div className="support-reminder"><Heart size={15} /> If you are in immediate danger or feel unable to stay safe, contact a trusted adult or local emergency support now.</div>
-  </section>;
+function localDateString(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 type DashboardCheckin = { score: number; created_at: string };
@@ -1814,7 +1777,10 @@ function NewGroup({ people, profile, onClose, onCreated, onNotice }: { people: P
       setBusy(false);
     }
   }
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal-card" onSubmit={(event) => void create(event)}><div className="modal-heading"><div><span className="eyebrow">MAKE A SPACE TOGETHER</span><h2>Start a group</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><label>Group name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="A name that feels welcoming" maxLength={70} required /></label><div className="member-picker"><span className="form-caption">INVITE PEOPLE</span>{people.map((person) => <label className="member-option" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} /><span className="avatar avatar-mini">{initials(person.display_name)}</span><span>{person.display_name}</span></label>)}</div><button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create group"} <ArrowRight size={16} /></button></form></div>;
+  return createPortal(
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal-card" onSubmit={(event) => void create(event)}><div className="modal-heading"><div><span className="eyebrow">MAKE A SPACE TOGETHER</span><h2>Start a group</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><label>Group name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="A name that feels welcoming" maxLength={70} required /></label><div className="member-picker"><span className="form-caption">INVITE PEOPLE</span>{people.map((person) => <label className="member-option" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} /><span className="avatar avatar-mini">{initials(person.display_name)}</span><span>{person.display_name}</span></label>)}</div><button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create group"} <ArrowRight size={16} /></button></form></div>,
+    document.body,
+  );
 }
 
 function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds: Set<string>; onOpen: (person: Profile) => void }) {
@@ -1860,52 +1826,73 @@ function CheckIn({ profile }: { profile: Profile }) {
   const [score, setScore] = useState<number | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  const [answers, setAnswers] = useState<Record<string, number>>({});
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<{ score: number; created_at: string }[]>([]);
-  const [doneToday, setDoneToday] = useState(false);
+  const [hasMoodToday, setHasMoodToday] = useState(false);
+  const [hasReflectionToday, setHasReflectionToday] = useState(false);
+  const [loadingToday, setLoadingToday] = useState(true);
   const [streak, setStreak] = useState(0);
-  const draftKey = `gwiza:checkin-draft:${profile.id}:${dateKey(new Date())}`;
+  const today = localDateString();
+  const draftKey = `gwiza:checkin-draft:${profile.id}:${today}`;
   const [draftReadyKey, setDraftReadyKey] = useState("");
+  const doneToday = hasMoodToday && hasReflectionToday;
+  const answeredCount = Object.keys(answers).length;
   useEffect(() => {
     let active = true;
-    const loadHistory = async () => {
-      const { data, error } = await supabase!.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14);
+    const loadToday = async () => {
+      const [historyResult, reflectionResult] = await Promise.all([
+        supabase!.from("mood_checkins").select("score,created_at").eq("user_id", profile.id).order("created_at", { ascending: false }).limit(14),
+        supabase!.from("daily_reflections").select("answers").eq("student_id", profile.id).eq("reflection_date", today).maybeSingle(),
+      ]);
       if (!active) return;
-      if (error) { setMessage(error.message); return; }
-      const entries = (data ?? []) as { score: number; created_at: string }[];
+      if (historyResult.error) setMessage(`Your check-in history could not be loaded: ${historyResult.error.message}`);
+      if (reflectionResult.error) setMessage(`Today's reflection could not be loaded: ${reflectionResult.error.message}`);
+      const entries = (historyResult.data ?? []) as { score: number; created_at: string }[];
       setHistory(entries);
-      setDoneToday(entries.some((entry) => new Date(entry.created_at).toDateString() === new Date().toDateString()));
+      const todayMood = entries.find((entry) => new Date(entry.created_at).toDateString() === new Date().toDateString());
+      setHasMoodToday(Boolean(todayMood));
+      if (todayMood) setScore((current) => current ?? todayMood.score);
+      setHasReflectionToday(Boolean(reflectionResult.data));
+      const savedAnswers = normalizeReflectionAnswers(reflectionResult.data?.answers);
+      setAnswers(savedAnswers);
+      setHasReflectionToday(Object.keys(savedAnswers).length === reflectionQuestions.length);
       setStreak(calculateCheckinStreak(entries));
+      setLoadingToday(false);
     };
-    void loadHistory();
+    void loadToday();
     const channel = supabase!.channel(`checkins-live-${profile.id}`)
       .on("postgres_changes", {
         event: "*", schema: "public", table: "mood_checkins", filter: `user_id=eq.${profile.id}`,
-      }, () => { void loadHistory(); })
+      }, () => { void loadToday(); })
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "daily_reflections", filter: `student_id=eq.${profile.id}`,
+      }, () => { void loadToday(); })
       .subscribe((status) => {
         if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
           setMessage("Live check-in updates are temporarily unavailable.");
         }
       });
-    const fallbackTimer = window.setInterval(() => { if (active) void loadHistory(); }, 45000);
+    const fallbackTimer = window.setInterval(() => { if (active) void loadToday(); }, 45000);
     return () => {
       active = false;
       window.clearInterval(fallbackTimer);
       void supabase!.removeChannel(channel);
     };
-  }, [profile.id]);
+  }, [profile.id, today]);
   useEffect(() => {
     setDraftReadyKey("");
     try {
       const saved = sessionStorage.getItem(draftKey);
       if (saved) {
-        const draft = JSON.parse(saved) as { score?: unknown; tags?: unknown; note?: unknown };
+        const draft = JSON.parse(saved) as { score?: unknown; tags?: unknown; note?: unknown; answers?: unknown };
         if ((draft.score === null || (typeof draft.score === "number" && moodOptions.some((mood) => mood.score === draft.score)))
           && Array.isArray(draft.tags) && typeof draft.note === "string") {
           setScore(typeof draft.score === "number" ? draft.score : null);
           setTags(draft.tags.filter((tag): tag is string => typeof tag === "string"));
           setNote(draft.note);
+          setAnswers(normalizeReflectionAnswers(draft.answers));
         } else {
           setMessage("A saved check-in draft couldn't be restored because its format was invalid.");
         }
@@ -1918,32 +1905,82 @@ function CheckIn({ profile }: { profile: Profile }) {
   useEffect(() => {
     if (draftReadyKey !== draftKey) return;
     try {
-      if (doneToday || (!score && !tags.length && !note)) sessionStorage.removeItem(draftKey);
-      else sessionStorage.setItem(draftKey, JSON.stringify({ score, tags, note }));
+      if (doneToday || (!score && !tags.length && !note && !answeredCount)) sessionStorage.removeItem(draftKey);
+      else sessionStorage.setItem(draftKey, JSON.stringify({ score, tags, note, answers }));
     } catch (error) {
       setMessage(`Your check-in draft couldn't be saved: ${getErrorMessage(error)}`);
     }
-  }, [doneToday, draftKey, draftReadyKey, note, score, tags]);
+  }, [answers, answeredCount, doneToday, draftKey, draftReadyKey, note, score, tags]);
   async function saveCheckin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!score) { setMessage("Choose the feeling closest to today. There is no wrong answer."); return; }
+    if (Object.keys(answers).length !== reflectionQuestions.length) { setMessage("Choose one response for each of the 10 short prompts."); return; }
+    if (!profile.school_id) { setMessage("Your school connection is missing. Please ask your school administrator to check your account."); return; }
     setBusy(true);
+    setMessage("");
+    let moodWasAlreadySaved = hasMoodToday;
     try {
-      const { error } = await supabase!.from("mood_checkins").insert({ user_id: profile.id, score, tags, note: note.trim() || null });
-      if (error) { setMessage(error.message); return; }
-      const nextHistory = [{ score, created_at: new Date().toISOString() }, ...history];
-      setMessage("Thank you for checking in. You made a little space for yourself today.");
-      setDoneToday(true);
-      setHistory(nextHistory);
-      setStreak(calculateCheckinStreak(nextHistory));
+      if (!hasMoodToday) {
+        const { error } = await supabase!.from("mood_checkins").insert({ user_id: profile.id, score, tags, note: note.trim() || null });
+        if (error) throw error;
+        const nextHistory = [{ score, created_at: new Date().toISOString() }, ...history];
+        setHistory(nextHistory);
+        setHasMoodToday(true);
+        setStreak(calculateCheckinStreak(nextHistory));
+        moodWasAlreadySaved = true;
+      }
+      const { error } = await supabase!.from("daily_reflections").upsert({
+        student_id: profile.id,
+        school_id: profile.school_id,
+        reflection_date: today,
+        answers,
+      }, { onConflict: "student_id,reflection_date" });
+      if (error) throw error;
+      setHasReflectionToday(true);
+      setMessage("Your daily check-in and reflection are saved privately. Thank you for taking this moment.");
     } catch (error) {
-      setMessage(getErrorMessage(error));
+      setMessage(`${moodWasAlreadySaved ? "Your reflection was not saved" : "Your check-in could not be saved"}: ${getErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
   }
   const tagOptions = ["Rest a little", "Talk to someone", "Get outside", "Ask for school help", "Enjoy a small win", "Take things slowly", "Not sure yet"];
-  return <section className="content-page checkin-page"><div className="page-heading"><div><span className="eyebrow">A SMALL MOMENT FOR YOU</span><h1>How's today?<span className="heading-period">.</span></h1><p>No grades, no pressure. Just a moment to notice how you feel.</p></div><div className="page-heading-art mood-art"><Heart size={24} /></div></div><div className="checkin-layout"><form className="checkin-card" onSubmit={(event) => void saveCheckin(event)}><div className="checkin-card-heading"><span className="eyebrow">TODAY'S WEATHER REPORT</span><div className="checkin-badges">{streak > 0 && <span className="streak-pill">✦ {streak} day{streak === 1 ? "" : "s"}</span>}{doneToday && <span className="completed-pill"><Check size={12} /> CHECKED IN</span>}</div></div><h2>If today had a feeling, which fits?</h2><p>A quick weather report for yourself—no score and no wrong answer.</p><div className="mood-options">{moodOptions.map((mood) => <button key={mood.score} type="button" className={`mood-option ${score === mood.score ? "selected" : ""}`} onClick={() => setScore(mood.score)} aria-pressed={score === mood.score}><span>{mood.face}</span><b>{mood.label}</b></button>)}</div>{score && <div className="mood-hint">{moodOptions.find((item) => item.score === score)?.hint}</div>}<span className="form-caption">WHAT COULD MAKE TODAY A LITTLE KINDER? <span>OPTIONAL</span></span><div className="tag-list">{tagOptions.map((tag) => <button key={tag} type="button" className={`tag-chip ${tags.includes(tag) ? "selected" : ""}`} onClick={() => setTags((current) => current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag])}>{tag}</button>)}</div>{tags.length > 0 && <div className="checkin-next-step"><span>A GENTLE NEXT STEP</span><p>If it feels right, you could try: {tags[0].toLowerCase()}.</p></div>}<label className="note-label">Anything you'd like to remember?<textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="A thought, a small win, or nothing at all." rows={3} maxLength={1000} /></label><button className="primary-button" type="submit" disabled={busy || doneToday}>{doneToday ? "Your check-in is saved for today" : busy ? "Saving…" : "Save my check-in"} <ArrowRight size={16} /></button>{message && <p className="inline-feedback" role="status">{message}</p>}<small className="private-foot"><ShieldCheck size={13} /> Your note is private to you. You can delete it anytime.</small>{!doneToday && <small className="draft-status">{draftReadyKey === draftKey && (score || tags.length || note) ? "Draft saved on this device for this tab." : "Your unfinished check-in stays in this tab."}</small>}</form><aside className="checkin-side"><div className="gentle-prompt"><span className="prompt-spark">✳</span><span className="eyebrow">A GENTLE REMINDER</span><h3>Feelings aren't<br />a test to pass.</h3><p>Every feeling is allowed. You can ask someone for support, even when you can't find the right words.</p><div className="prompt-rule" /><span className="prompt-signoff">One small breath at a time.</span></div><div className="recent-checkins"><span className="form-caption">YOUR RECENT CHECK-INS</span>{history.slice(0, 5).map((item, index) => <div className="history-item" key={`${item.created_at}-${index}`}><span className="history-face">{moodOptions.find((option) => option.score === item.score)?.face}</span><span>{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(item.created_at))}</span><span className="history-score">{moodOptions.find((option) => option.score === item.score)?.label}</span></div>)}{!history.length && <p className="history-empty">Your check-ins will appear here.</p>}</div></aside></div><div className="support-reminder"><Heart size={15} /> If something feels too big to handle alone, reach out to a trusted person or a school counsellor.</div></section>;
+  return <section className="content-page checkin-page">
+    <div className="page-heading"><div><span className="eyebrow">A SMALL MOMENT FOR YOU</span><h1>How's today?<span className="heading-period">.</span></h1><p>One short daily pause, all in one place. No grades, pressure, or wrong answers.</p></div><div className="page-heading-art mood-art"><Heart size={24} /></div></div>
+    <div className="checkin-layout">
+      <form className="checkin-card unified-checkin" onSubmit={(event) => void saveCheckin(event)}>
+        <div className="checkin-card-heading"><span className="eyebrow">TODAY'S CHECK-IN</span><div className="checkin-badges">{streak > 0 && <span className="streak-pill">✦ {streak} day{streak === 1 ? "" : "s"}</span>}{doneToday && <span className="completed-pill"><Check size={12} /> COMPLETE</span>}</div></div>
+        <h2>First, how does today feel?</h2>
+        <p>A quick weather report for yourself—your feeling doesn't need to make sense to anyone else.</p>
+        <div className="mood-options">{moodOptions.map((mood) => <button key={mood.score} type="button" className={`mood-option ${score === mood.score ? "selected" : ""}`} onClick={() => setScore(mood.score)} aria-pressed={score === mood.score} disabled={doneToday || hasMoodToday || loadingToday}><span>{mood.face}</span><b>{mood.label}</b></button>)}</div>
+        {score && <div className="mood-hint">{moodOptions.find((item) => item.score === score)?.hint}</div>}
+        <span className="form-caption">WHAT COULD MAKE TODAY A LITTLE KINDER? <span>OPTIONAL</span></span>
+        <div className="tag-list">{tagOptions.map((tag) => <button key={tag} type="button" className={`tag-chip ${tags.includes(tag) ? "selected" : ""}`} onClick={() => setTags((current) => current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag])} disabled={doneToday || hasMoodToday || loadingToday}>{tag}</button>)}</div>
+        <label className="note-label">Anything you'd like to remember? <span>Optional · private to you</span><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="A thought, a small win, or nothing at all." rows={2} maxLength={1000} disabled={doneToday || hasMoodToday || loadingToday} /></label>
+        <div className="daily-reflection-heading"><div><span className="eyebrow">A FEW GENTLE PROMPTS</span><h2>Notice how your day has been.</h2><p>Tap one answer per line. This isn't a test, and no score is calculated.</p></div><span className="reflection-progress">{answeredCount} / {reflectionQuestions.length}</span></div>
+        <div className="reflection-list unified-reflection-list">
+          {reflectionQuestions.map((question, index) => <fieldset className="reflection-question" key={question} disabled={doneToday || loadingToday}>
+            <legend><span>{String(index + 1).padStart(2, "0")}</span>{question}</legend>
+            <div className="reflection-options">{reflectionOptions.map((option, value) => <label key={option} className={`${answers[String(index)] === value ? "selected" : ""} reflection-tone-${value}`}>
+              <input type="radio" name={`reflection-${index}`} checked={answers[String(index)] === value} onChange={() => setAnswers((current) => ({ ...current, [String(index)]: value }))} />
+              <span>{option}</span>
+            </label>)}</div>
+          </fieldset>)}
+        </div>
+        <div className="reflection-submit"><div><b>Your school: {profile.school || "Ask your school administrator to confirm your school."}</b><small>Your school can see your student account and school-level totals. Your individual mood, answers, notes, and private journal are not shown to school staff; small-group patterns are suppressed.</small></div>
+          <button className="primary-button" disabled={busy || loadingToday || doneToday}>{doneToday ? "Today's check-in is complete" : busy ? "Saving…" : hasMoodToday ? "Finish today's reflection" : "Save today's check-in"} <ArrowRight size={15} /></button>
+        </div>
+        {loadingToday && <p className="inline-feedback" role="status">Loading today's saved check-in…</p>}
+        {message && <p className="inline-feedback" role="status">{message}</p>}
+        <small className="private-foot"><ShieldCheck size={13} /> This is a private, non-diagnostic reflection—not a clinically validated assessment.</small>
+        {!doneToday && <small className="draft-status">{draftReadyKey === draftKey && (score || tags.length || note || answeredCount) ? "Your unfinished answers are saved in this browser tab." : "Your unfinished answers stay in this browser tab."}</small>}
+      </form>
+      <aside className="checkin-side"><div className="gentle-prompt"><span className="prompt-spark">✳</span><span className="eyebrow">A GENTLE REMINDER</span><h3>Feelings aren't<br />a test to pass.</h3><p>Every feeling is allowed. You can ask someone for support, even when you can't find the right words.</p><div className="prompt-rule" /><span className="prompt-signoff">One small breath at a time.</span></div>
+        <div className="recent-checkins"><span className="form-caption">YOUR RECENT CHECK-INS</span>{history.slice(0, 5).map((item, index) => <div className="history-item" key={`${item.created_at}-${index}`}><span className="history-face">{moodOptions.find((option) => option.score === item.score)?.face}</span><span>{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date(item.created_at))}</span><span className="history-score">{moodOptions.find((option) => option.score === item.score)?.label}</span></div>)}{!history.length && <p className="history-empty">Your check-ins will appear here.</p>}</div>
+      </aside>
+    </div>
+    <div className="support-reminder"><Heart size={15} /> If something feels too big to handle alone, reach out to a trusted person or a school counsellor.</div>
+  </section>;
 }
 
 function Journal({ profile }: { profile: Profile }) {
@@ -2137,12 +2174,13 @@ function SettingsPage({ profile, session }: { profile: Profile; session: Session
 
 function AdminPortal() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [schools, setSchools] = useState<{ id: string; name: string; nesa_code: string | null; registered_user_id: string | null }[]>([]);
+  const [schools, setSchools] = useState<{ id: string; name: string; nesa_code: string | null; registered_user_id: string | null; pending_user_id: string | null; pending_email: string | null }[]>([]);
   const [systemMetrics, setSystemMetrics] = useState<SchoolMetrics>({});
   const [sessionStatuses, setSessionStatuses] = useState<Record<string, number>>({});
   const [memberSearch, setMemberSearch] = useState("");
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [deletingSchoolId, setDeletingSchoolId] = useState<string | null>(null);
+  const [reviewingSchoolId, setReviewingSchoolId] = useState<string | null>(null);
   const [moods, setMoods] = useState<{
     school: string;
     checkin_count: number | null;
@@ -2165,6 +2203,7 @@ function AdminPortal() {
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [period, setPeriod] = useState(30);
   const [report, setReport] = useState(false);
+  const [adminTab, setAdminTab] = useState<"overview" | "schools" | "care" | "community">("overview");
   const moodSchoolNames = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
   const filteredMoods = useMemo(() => moods.filter((item) => filterSchool === "all" || item.school === filterSchool), [moods, filterSchool]);
   const filteredProfiles = useMemo(() => {
@@ -2193,7 +2232,7 @@ function AdminPortal() {
       const [{ data: profileData, error: profileError }, { data: moodData, error: moodError }, { data: schoolData, error: schoolError }, { data: metricsData, error: metricsError }, { data: sessionData, error: sessionError }] = await Promise.all([
         supabase!.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").order("created_at", { ascending: false }).limit(1000),
         supabase!.rpc("admin_school_mood_summary", { days_back: period }),
-        supabase!.from("schools").select("id,name,nesa_code,registered_user_id").order("name"),
+        supabase!.from("schools").select("id,name,nesa_code,registered_user_id,pending_user_id,pending_email").order("name"),
         supabase!.rpc("school_dashboard_metrics", { days_back: period }),
         supabase!.from("care_appointments").select("status"),
       ]);
@@ -2274,6 +2313,20 @@ function AdminPortal() {
       setMessage(`School deletion failed: ${getErrorMessage(error)}`);
     } finally { setDeletingSchoolId(null); }
   }
+  async function reviewSchool(school: typeof schools[number], action: "approve" | "reject") {
+    setReviewingSchoolId(school.id);
+    try {
+      const response = await authenticatedFetch("/api/admin/review-school-registration", { schoolId: school.id, action });
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(result?.error ?? "The school request could not be reviewed.");
+      setMessage(action === "approve"
+        ? `${school.name} approved. The school can now sign in with its chosen credentials.`
+        : `${school.name}'s request and pending account were removed.`);
+      await load();
+    } catch (error) {
+      setMessage(`School request review failed: ${getErrorMessage(error)}`);
+    } finally { setReviewingSchoolId(null); }
+  }
   async function addPayment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!paymentPsychologistId || !paymentAmount || !paymentPeriod) return;
@@ -2295,8 +2348,9 @@ function AdminPortal() {
     setBusy(false);
   }
   function printReport() {
+    setAdminTab("overview");
     setReport(true);
-    window.setTimeout(() => window.print(), 100);
+    window.setTimeout(() => window.print(), 250);
   }
   return (
     <section className={`content-page admin-page ${report ? "print-report" : ""}`}>
@@ -2305,8 +2359,18 @@ function AdminPortal() {
         <button className="soft-button print-button" onClick={printReport}><FileDown size={15} /> Print school report</button>
       </div>
       {message && <div className="form-message success" role="status">{message}</div>}
-      <div className="admin-metrics">
-        <article><span>PARTICIPATING SCHOOLS</span><b>{schools.length}</b><small>{schools.filter((school) => school.registered_user_id).length} registered</small></article>
+      <nav className="admin-tabs" aria-label="Administrator sections">
+        {([
+          ["overview", "Overview", LayoutDashboard],
+          ["schools", "Schools", ShieldCheck],
+          ["care", "Care team", Heart],
+          ["community", "Community", Users],
+        ] as const).map(([key, label, Icon]) => <button key={key} type="button" className={adminTab === key ? "active" : ""} onClick={() => setAdminTab(key)}>
+          <Icon size={15} />{label}{key === "schools" && schools.some((school) => school.pending_user_id) && <span>{schools.filter((school) => school.pending_user_id).length}</span>}
+        </button>)}
+      </nav>
+      <div className={`admin-metrics ${adminTab === "overview" ? "" : "admin-section-hidden"}`}>
+        <article><span>PARTICIPATING SCHOOLS</span><b>{schools.length}</b><small>{schools.filter((school) => school.registered_user_id).length} registered · {schools.filter((school) => school.pending_user_id).length} awaiting review</small></article>
         <article><span>PSYCHOLOGISTS</span><b>{profiles.filter((person) => person.role === "psychologist").length}</b><small>Verified practitioners</small></article>
         <article><span>STUDENTS</span><b>{profiles.filter((person) => person.role === "student").length}</b><small>School-created accounts</small></article>
         <article><span>SESSION REQUESTS</span><b>{systemMetrics.appointments ?? 0}</b><small>{sessionStatuses.requested ?? 0} waiting · {sessionStatuses.completed ?? 0} completed</small></article>
@@ -2315,7 +2379,7 @@ function AdminPortal() {
         <article><span>AVERAGE MOOD</span><b>{checkinCount && Number.isFinite(average) ? `${average.toFixed(1)} / 5` : "—"}</b><small>Reported responses only</small></article>
       </div>
       <div className="admin-grid">
-        <section className="admin-card report-card">
+        <section className={`admin-card report-card ${adminTab === "overview" ? "" : "admin-section-hidden"}`}>
           <div className="admin-card-heading">
             <div><span className="eyebrow">WELLBEING OVERVIEW</span><h2>Student check-ins</h2></div>
             <div className="report-controls">
@@ -2337,7 +2401,7 @@ function AdminPortal() {
             {!filteredMoods.length && <div className="subtle-empty">School results appear after at least five people from a school have checked in during this period.</div>}
           </div>
         </section>
-        <section className="admin-card invite-card">
+        <section className={`admin-card invite-card ${adminTab === "care" ? "" : "admin-section-hidden"}`}>
           <div className="admin-card-heading"><div><span className="eyebrow">VERIFIED SUPPORT</span><h2>Create a psychologist account</h2></div><div className="settings-icon"><ShieldCheck size={17} /></div></div>
           <p>Only create accounts for professionals you personally verify. Give their temporary credentials to them in person or through another trusted channel.</p>
           <form className="invite-form" onSubmit={(event) => void createPsychologist(event)}>
@@ -2353,16 +2417,20 @@ function AdminPortal() {
           </div>
         </section>
       </div>
-      <section className="admin-card school-admin-list">
-        <div className="admin-card-heading"><div><span className="eyebrow">PARTICIPATING SCHOOLS</span><h2>School accounts</h2></div><span className="members-count">{schools.length} schools</span></div>
+      <section className={`admin-card school-admin-list ${adminTab === "schools" ? "" : "admin-section-hidden"}`}>
+        <div className="admin-card-heading"><div><span className="eyebrow">PARTICIPATING SCHOOLS</span><h2>School accounts</h2><p>Verify requests using a known school contact before approving. No email code is sent.</p></div><span className="members-count">{schools.length} schools</span></div>
         <div className="school-roster">{schools.map((school) => {
           const studentCount = profiles.filter((person) => person.school_id === school.id && person.role === "student").length;
-          return <div className="school-roster-row" key={school.id}><div><b>{school.name}</b><small>{school.nesa_code ? `NESA ${school.nesa_code}` : "School code not confirmed"} · {school.registered_user_id ? "Registered" : "Not registered"} · {studentCount} students</small></div>
+          return <div className="school-roster-row" key={school.id}><div><b>{school.name}</b><small>{school.nesa_code ? `NESA ${school.nesa_code}` : "School code not confirmed"} · {school.registered_user_id ? "Registered" : school.pending_user_id ? `Awaiting review · ${school.pending_email ?? "email unavailable"}` : "Not registered"} · {studentCount} students</small></div>
+            {school.pending_user_id && <div className="school-review-actions">
+              <button className="soft-button" disabled={reviewingSchoolId !== null} onClick={() => void reviewSchool(school, "approve")}>{reviewingSchoolId === school.id ? "Approving…" : "Approve"}</button>
+              <button className="soft-button danger-action" disabled={reviewingSchoolId !== null} onClick={() => setConfirmation({ title: "Reject this school request?", message: `${school.name}'s pending login account will be permanently deleted. Verify the request using a known school contact before approving it.`, confirmLabel: reviewingSchoolId === school.id ? "Removing…" : "Reject request", onConfirm: () => void reviewSchool(school, "reject") })}>Reject</button>
+            </div>}
             {school.registered_user_id && <button className="soft-button danger-action" disabled={deletingSchoolId !== null} onClick={() => setConfirmation({ title: "Danger zone: delete this school?", message: `${school.name}, its school login, all student accounts, chats, journals, check-ins and reflections will be permanently removed. This cannot be undone.`, confirmLabel: deletingSchoolId === school.id ? "Deleting…" : "Delete school and accounts", onConfirm: () => void deleteSchool(school) })}><Trash2 size={12} /> Delete</button>}
           </div>;
         })}</div>
       </section>
-      <section className="admin-card admin-session-chart"><div className="admin-card-heading"><div><span className="eyebrow">CARE ACTIVITY · LAST {period} DAYS</span><h2>Session pipeline</h2></div><div className="settings-icon"><CalendarDays size={17} /></div></div>
+      <section className={`admin-card admin-session-chart ${adminTab === "care" ? "" : "admin-section-hidden"}`}><div className="admin-card-heading"><div><span className="eyebrow">CARE ACTIVITY · LAST {period} DAYS</span><h2>Session pipeline</h2></div><div className="settings-icon"><CalendarDays size={17} /></div></div>
         <div className="psych-horizontal-chart">
           {[["New requests", sessionStatuses.requested ?? 0, "#e29c3e"], ["Confirmed", sessionStatuses.confirmed ?? 0, "#328dd3"], ["Completed", sessionStatuses.completed ?? 0, "#39ae7d"], ["Declined", sessionStatuses.declined ?? 0, "#a477df"]].map(([label, value, color]) => <div className="psych-chart-row" key={label as string}><span>{label}</span><div><i style={{ width: `${Number(value) / Math.max(...Object.values(sessionStatuses), 1) * 100}%`, background: color as string }} /></div><b>{value}</b></div>)}
         </div>
@@ -2372,8 +2440,8 @@ function AdminPortal() {
           return <div className="school-roster-row" key={school.id}><div><b>{school.name}</b><small>{count} enrolled · {school.registered_user_id ? "Registered school" : "Awaiting registration"}</small></div><span className="school-enrollment-bar"><i style={{ width: `${count / Math.max(...schools.map((item) => profiles.filter((person) => person.school_id === item.id && person.role === "student").length), 1) * 100}%`, background: color }} /></span></div>;
         })}</div>
       </section>
-      <AdminBookingPanel profiles={profiles} onNotice={setMessage} />
-      <section className="admin-card payment-admin">
+      <div className={adminTab === "care" ? "" : "admin-section-hidden"}><AdminBookingPanel profiles={profiles} onNotice={setMessage} /></div>
+      <section className={`admin-card payment-admin ${adminTab === "care" ? "" : "admin-section-hidden"}`}>
         <div className="admin-card-heading"><div><span className="eyebrow">PAYROLL</span><h2>Record monthly psychologist payment</h2></div><div className="settings-icon"><FileDown size={17} /></div></div>
         <form className="payment-admin-form" onSubmit={(event) => void addPayment(event)}>
           <label>Psychologist<select value={paymentPsychologistId} onChange={(event) => setPaymentPsychologistId(event.target.value)} required><option value="">Choose psychologist</option>{profiles.filter((person) => person.role === "psychologist").map((person) => <option value={person.id} key={person.id}>{person.display_name}</option>)}</select></label>
@@ -2382,13 +2450,13 @@ function AdminPortal() {
           <button className="primary-button" disabled={busy}>Add payment record</button>
         </form>
       </section>
-      <section className="admin-card member-admin">
+      <section className={`admin-card member-admin ${adminTab === "community" ? "" : "admin-section-hidden"}`}>
         <div className="admin-card-heading"><div><span className="eyebrow">COMMUNITY CARE</span><h2>Members</h2></div><span className="members-count">{profiles.length} accounts</span></div>
         <label className="member-search">Search members<input type="search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Name, school, or role" /></label>
         <div className="member-table">{filteredProfiles.map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || roleLabel(person.role)}</small></div><span className="admin-role-pill">{roleLabel(person.role)}</span>{person.role !== "admin" && person.role !== "school" && <button type="button" className="soft-button danger-action member-delete" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this account?", message: `${person.display_name}'s account and associated profile, messages, journals, check-ins, sessions, memberships, and photos will be permanently deleted. This cannot be undone.`, confirmLabel: deletingUserId === person.id ? "Deleting…" : "Delete permanently", onConfirm: () => void deleteUser(person) })} aria-label={`Permanently delete ${person.display_name}`}><Trash2 size={12} />{deletingUserId === person.id ? "Deleting…" : "Delete"}</button>}{person.role === "school" && <small className="school-delete-hint">Use the school Danger Zone above</small>}</div>)}{!filteredProfiles.length && <p className="member-more">No community members match that search.</p>}</div>
       </section>
-      <AdminGroupManager profiles={profiles} onNotice={setMessage} />
-      <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Mood categories and school results with fewer than five responses are suppressed.</p>
+      <div className={adminTab === "community" ? "" : "admin-section-hidden"}><AdminGroupManager profiles={profiles} onNotice={setMessage} /></div>
+      {adminTab === "overview" && <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Mood categories and school results with fewer than five responses are suppressed.</p>}
       <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
     </section>
   );

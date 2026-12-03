@@ -17,7 +17,7 @@ export default async function handler(request, response) {
 
     const { data: school, error: schoolError } = await auth.serviceClient
       .from("schools")
-      .select("id,name")
+      .select("id,name,pending_user_id")
       .eq("id", schoolId)
       .maybeSingle();
     if (schoolError) throw schoolError;
@@ -28,7 +28,7 @@ export default async function handler(request, response) {
       .select("id")
       .eq("school_id", schoolId);
     if (profilesError) throw profilesError;
-    const userIds = (profiles ?? []).map((profile) => profile.id);
+    const userIds = [...new Set([...(profiles ?? []).map((profile) => profile.id), ...(school.pending_user_id ? [school.pending_user_id] : [])])];
     const deletedIds = [];
     for (const userId of userIds) {
       await removeUserAvatarFiles(auth.serviceClient, userId);
