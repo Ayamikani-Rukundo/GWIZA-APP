@@ -278,12 +278,11 @@ function Landing({
           }),
         });
         const responseText = await response.text();
-        let result: { error?: string; schoolName?: string; reference?: string } | null = null;
-        try { result = JSON.parse(responseText) as { error?: string; schoolName?: string; reference?: string }; } catch {}
+        let result: { error?: string; schoolName?: string } | null = null;
+        try { result = JSON.parse(responseText) as { error?: string; schoolName?: string }; } catch {}
         if (!response.ok) {
           if (response.status === 404 || response.status === 405) throw new Error("The school registration API is not running on this server. Deploy the site to Vercel or run it with `vercel dev`, then try again.");
-          const reference = result?.reference ? ` Reference: ${result.reference}.` : "";
-          throw new Error(`${result?.error ?? `The school request failed (HTTP ${response.status}). Check the deployed API logs and server configuration.`}${reference}`);
+          throw new Error(result?.error ?? `The school request failed (HTTP ${response.status}). Check the deployed API logs and server configuration.`);
         }
         setMode("signin");
         setForm((current) => ({ ...current, password: "" }));

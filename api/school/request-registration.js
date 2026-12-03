@@ -51,7 +51,7 @@ export default async function handler(request, response) {
           code: error.code,
         });
         return sendJson(response, 500, {
-          error: "Supabase rejected this request in its auth database trigger. Do not rerun migrations based on this message alone; check the trigger and server logs.",
+          error: `Supabase rejected this request in its auth database trigger. Do not rerun migrations based on this message alone; check the trigger and server logs. Reference: ${reference}.`,
           reference,
         });
       }
