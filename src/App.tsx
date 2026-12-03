@@ -576,7 +576,12 @@ function Workspace({
     ?? (view === "admin" ? "Admin portal" : "Profile & settings");
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-view={view}>
+      <div className="app-background-art" aria-hidden="true">
+        <span className="background-orbit" />
+        <span className="background-mesh" />
+        <span className="background-node-field" />
+      </div>
       <header className="mobile-header">
         <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
         <button className="mobile-brand" onClick={() => { setView(homeView); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
@@ -614,7 +619,7 @@ function Workspace({
       </aside>
       {mobileNav && <button className="mobile-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation" />}
       <main className="workspace-main">
-        <header className="workspace-topbar">
+        {view !== "chats" && <header className="workspace-topbar">
           <div className="workspace-topbar-context">
             <span className="topbar-kicker"><span className="community-dot" /> GWIZA COMMUNITY</span>
             <strong>{sectionLabel}</strong>
@@ -628,7 +633,7 @@ function Workspace({
               <span className="topbar-profile-details"><b>{profile.display_name}</b><small>{roleLabel(profile.role)}</small></span>
             </button>
           </div>
-        </header>
+        </header>}
         {notice && <div className="notice-banner" role="status">{notice}<button className="icon-button" onClick={() => onNotice("")} aria-label="Dismiss"><X size={14} /></button></div>}
         {view === "home" && profile.role === "student" && <HomeDashboard profile={profile} professionals={people.filter((person) => person.role === "psychologist")} onlineIds={onlineIds} onNavigate={setView} onOpenProfessional={openPerson} />}
         {view === "chats" && <Messages profile={profile} conversations={conversations} people={people} onlineIds={onlineIds} loading={loading} active={activeConversation} setActive={setActiveConversation} refresh={refresh} onNotice={onNotice} onOpenPerson={openPerson} />}

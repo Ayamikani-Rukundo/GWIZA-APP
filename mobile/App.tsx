@@ -191,7 +191,15 @@ export default function App() {
             </View>}
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
             <View style={styles.screen}>
-              <View pointerEvents="none" style={styles.backgroundArt}><View style={styles.backgroundOrbBlue} /><View style={styles.backgroundOrbGreen} /><View style={styles.backgroundLineOne} /><View style={styles.backgroundLineTwo} /></View>
+              <View pointerEvents="none" style={styles.backgroundArt}>
+                <View style={styles.backgroundOrbBlue} />
+                <View style={styles.backgroundOrbGreen} />
+                <View style={styles.backgroundOrbBottom} />
+                <View style={styles.backgroundMeshOne} />
+                <View style={styles.backgroundMeshTwo} />
+                <View style={styles.backgroundLineOne} />
+                <View style={styles.backgroundLineTwo} />
+              </View>
               <Animated.View style={{ flex: 1, zIndex: 1, opacity: screenOpacity, transform: [{ translateY: screenOffset }] }}>
                 {screen === "home" && <MobileHomeDashboard backend={backend!} profile={profile} styles={styles} onlineIds={onlineIds} onNavigate={setScreen} onOpenProfessional={(person) => { setPendingProfessionalId(person.id); setScreen("messages"); }} />}
                 {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onlineIds={onlineIds} pendingProfessionalId={pendingProfessionalId} onContactHandled={setPendingProfessionalId} onChatOpenChange={setChatOpen} onError={setError} />}
@@ -1563,7 +1571,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
           if (shouldStickToBottom.current) messageScroll.current?.scrollToEnd({ animated: true });
         }}
       >
-        {messages.length === 0 && <Text style={styles.emptyHint}>Start with one small thought, or just listen.</Text>}
+        {messages.length === 0 && <View style={styles.chatEmptyState}><View style={styles.chatEmptyMark}><Text style={styles.chatEmptyGlyph}>♡</Text></View><Text style={styles.chatEmptyTitle}>This space is yours, too.</Text><Text style={styles.chatEmptyCaption}>When you feel ready, start with one small thought. You can also just listen.</Text></View>}
         {messages.map((message) => {
           const mine = myMessageIds.has(message.id);
           const quotedMessage = message.reply_to_id ? messages.find((item) => item.id === message.reply_to_id) : null;
@@ -1835,12 +1843,13 @@ function MobileCheckin({ backend: client, profile, styles, colors }: { backend: 
   }
   const supportOptions = ["Rest a little", "Talk to someone", "Get outside", "Ask for school help", "Enjoy a small win", "Take things slowly", "Not sure yet"];
   const reflectionTones = [styles.reflectionToneOne, styles.reflectionToneTwo, styles.reflectionToneThree, styles.reflectionToneFour];
+  const moodTones = [styles.moodToneOne, styles.moodToneTwo, styles.moodToneThree, styles.moodToneFour, styles.moodToneFive];
   return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
     <Text style={styles.eyebrow}>ONE PRIVATE DAILY PAUSE</Text><Text style={styles.pageTitle}>How's today?</Text><Text style={styles.bodyText}>A quick feeling check and a few gentle prompts, all in one place. No grades, pressure, or wrong answers.</Text>
     <View style={styles.card}>
       <View style={styles.reflectionPrivacy}><Text style={styles.smallMuted}>Your school: {profile.school ?? "Ask your school administrator to confirm your school."}{"\n"}School staff can see your student account and school-level totals, but not your individual mood, answers, notes, or private journal. Small-group patterns are suppressed.</Text></View>
       <Text style={styles.sectionTitle}>If today had a feeling, which fits?</Text><Text style={styles.smallMuted}>Pick the closest one, even if it is complicated.</Text>
-      <View style={styles.moods}>{moods.map((mood) => <Pressable key={mood.score} style={[styles.moodOption, score === mood.score && styles.moodSelected]} onPress={() => setScore(mood.score)} disabled={!draftReadyKey || done || hasMoodToday || loadingToday} accessibilityRole="button" accessibilityState={{ selected: score === mood.score }}><Text style={styles.moodFace}>{mood.face}</Text><Text style={[styles.moodLabel, score === mood.score && styles.greenText]}>{mood.label}</Text></Pressable>)}</View>
+      <View style={styles.moods}>{moods.map((mood) => <Pressable key={mood.score} style={[styles.moodOption, moodTones[mood.score - 1], score === mood.score && styles.moodSelected]} onPress={() => setScore(mood.score)} disabled={!draftReadyKey || done || hasMoodToday || loadingToday} accessibilityRole="button" accessibilityState={{ selected: score === mood.score }}><Text style={styles.moodFace}>{mood.face}</Text><Text style={[styles.moodLabel, score === mood.score && styles.greenText]}>{mood.label}</Text></Pressable>)}</View>
       {score && <Text style={styles.moodHint}>{moods.find((mood) => mood.score === score)?.label === "Heavy" ? "You don't need to carry a hard moment by yourself." : "Every feeling is allowed to be here."}</Text>}
       <Text style={[styles.label, styles.noteCaption]}>WHAT COULD MAKE TODAY A LITTLE KINDER?</Text>
       <View style={styles.supportChips}>{supportOptions.map((option) => <Pressable key={option} style={[styles.supportChip, tags.includes(option) && styles.supportChipActive]} onPress={() => setTags((current) => current.includes(option) ? current.filter((tag) => tag !== option) : [...current, option])} disabled={!draftReadyKey || done || hasMoodToday || loadingToday}><Text style={[styles.supportChipText, tags.includes(option) && styles.greenText]}>{option}</Text></Pressable>)}</View>
@@ -2059,11 +2068,14 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.blue, fontSize: 9 },
   themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
   screen: { position: "relative", flex: 1, backgroundColor: c.background },
-  backgroundArt: { position: "absolute", zIndex: 0, top: 0, right: 0, width: 225, height: 260, overflow: "hidden", opacity: .46 },
-  backgroundOrbBlue: { position: "absolute", top: -70, right: -42, width: 190, height: 190, borderWidth: 1, borderColor: c.blue, borderRadius: 100 },
-  backgroundOrbGreen: { position: "absolute", top: -36, right: -9, width: 135, height: 135, borderWidth: 1, borderStyle: "dashed", borderColor: c.green, borderRadius: 75 },
-  backgroundLineOne: { position: "absolute", top: 92, right: -41, width: 250, height: 1, backgroundColor: c.blue, transform: [{ rotate: "-27deg" }] },
-  backgroundLineTwo: { position: "absolute", top: 133, right: -65, width: 250, height: 1, backgroundColor: c.green, transform: [{ rotate: "-27deg" }] },
+  backgroundArt: { position: "absolute", zIndex: 0, top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden", opacity: .34 },
+  backgroundOrbBlue: { position: "absolute", top: -105, right: -68, width: 270, height: 270, borderWidth: 1, borderColor: c.blue, borderRadius: 140 },
+  backgroundOrbGreen: { position: "absolute", top: -66, right: -28, width: 192, height: 192, borderWidth: 1, borderStyle: "dashed", borderColor: c.green, borderRadius: 100 },
+  backgroundOrbBottom: { position: "absolute", bottom: -132, left: -120, width: 300, height: 300, borderWidth: 1, borderColor: c.green, borderRadius: 155 },
+  backgroundMeshOne: { position: "absolute", top: "27%", right: -122, width: 330, height: 190, borderWidth: 1, borderColor: c.blue, borderRadius: 100, transform: [{ rotate: "-26deg" }] },
+  backgroundMeshTwo: { position: "absolute", top: "31%", right: -103, width: 300, height: 150, borderWidth: 1, borderStyle: "dashed", borderColor: c.green, borderRadius: 80, transform: [{ rotate: "-26deg" }] },
+  backgroundLineOne: { position: "absolute", top: "37%", right: -80, width: 360, height: 1, backgroundColor: c.blue, transform: [{ rotate: "-27deg" }] },
+  backgroundLineTwo: { position: "absolute", top: "41%", right: -95, width: 360, height: 1, backgroundColor: c.green, transform: [{ rotate: "-27deg" }] },
   bottomBar: { height: 59, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface, elevation: 8 },
   bottomTabs: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", minWidth: "100%", paddingHorizontal: 3, paddingBottom: 3 },
   tab: { width: 68, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 9 }, tabActive: { color: c.blue, fontWeight: "700" },
@@ -2126,6 +2138,11 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   mobileChat: { flex: 1, backgroundColor: c.background }, chatTop: { minHeight: 55, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, backgroundColor: c.surface },
   backButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center" }, backText: { color: c.greenDark, fontSize: 30, lineHeight: 32 }, chatTopText: { gap: 3 }, anonBanner: { paddingHorizontal: 12, paddingVertical: 9, color: c.greenDark, backgroundColor: c.greenSoft, fontSize: 9 },
   chatScroll: { flex: 1 }, chatContent: { flexGrow: 1, justifyContent: "flex-end", gap: 9, padding: 12 },
+  chatEmptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 26 },
+  chatEmptyMark: { width: 50, height: 50, alignItems: "center", justifyContent: "center", marginBottom: 10, borderRadius: 16, backgroundColor: c.greenSoft },
+  chatEmptyGlyph: { color: c.greenDark, fontSize: 28 },
+  chatEmptyTitle: { color: c.ink, fontSize: 12, fontWeight: "700" },
+  chatEmptyCaption: { maxWidth: 270, marginTop: 5, color: c.muted, fontSize: 10, lineHeight: 16, textAlign: "center" },
   messageRow: { maxWidth: "91%", marginBottom: 5 }, messageRowMine: { alignSelf: "flex-end", alignItems: "flex-end" }, messageRowOther: { alignSelf: "flex-start", alignItems: "flex-start" },
   messageBubble: { maxWidth: "100%", paddingHorizontal: 11, paddingVertical: 9, borderRadius: 13 }, myBubble: { alignSelf: "flex-end", borderBottomRightRadius: 4, backgroundColor: c.green }, theirBubble: { alignSelf: "flex-start", borderBottomLeftRadius: 4, backgroundColor: c.surfaceAlt },
   messageText: { color: c.ink, fontSize: 11, lineHeight: 17 }, myMessageText: { color: "#fff" }, messageAlias: { marginBottom: 4, color: c.greenDark, fontSize: 8, fontWeight: "700" }, forwardedText: { marginBottom: 4, color: c.muted, fontSize: 8, fontStyle: "italic" }, replyQuote: { marginBottom: 5, paddingLeft: 6, borderLeftWidth: 2, borderLeftColor: c.blue, color: c.muted, fontSize: 9 },
@@ -2137,7 +2154,13 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   composer: { flexDirection: "row", alignItems: "flex-end", gap: 7, padding: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface },
   composerInput: { flex: 1, maxHeight: 100, minHeight: 39, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 20, backgroundColor: c.surfaceAlt, color: c.ink, fontSize: 11 }, composerEmojiButton: { width: 34, height: 37, alignItems: "center", justifyContent: "center" }, composerEmojiText: { color: c.greenDark, fontSize: 22 }, composerEmojiPicker: { maxHeight: 42, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surfaceAlt },
   editMessageInput: { minHeight: 95, marginTop: 12, textAlignVertical: "top" }, sendButton: { width: 37, height: 37, alignItems: "center", justifyContent: "center", borderRadius: 18, backgroundColor: c.blue }, sendText: { color: "#fff", fontSize: 20, fontWeight: "700" },
-  card: { marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, shadowColor: c.blueDark, shadowOpacity: .05, shadowRadius: 8, elevation: 1 }, moods: { flexDirection: "row", gap: 5, marginTop: 12, marginBottom: 9 }, moodOption: { flex: 1, minHeight: 60, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 8, borderWidth: 1, borderColor: c.line }, moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 21 }, moodLabel: { color: c.muted, fontSize: 9 },
+  card: { marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, shadowColor: c.blueDark, shadowOpacity: .05, shadowRadius: 8, elevation: 1 },   moods: { flexDirection: "row", gap: 5, marginTop: 12, marginBottom: 9 },   moodOption: { flex: 1, minHeight: 68, alignItems: "center", justifyContent: "center", gap: 5, borderRadius: 9, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface },
+  moodToneOne: { borderColor: "rgba(225, 102, 102, 0.38)", backgroundColor: "rgba(225, 102, 102, 0.12)" },
+  moodToneTwo: { borderColor: "rgba(225, 164, 64, 0.4)", backgroundColor: "rgba(225, 164, 64, 0.13)" },
+  moodToneThree: { borderColor: "rgba(82, 147, 195, 0.4)", backgroundColor: "rgba(82, 147, 195, 0.13)" },
+  moodToneFour: { borderColor: "rgba(76, 169, 110, 0.4)", backgroundColor: "rgba(76, 169, 110, 0.13)" },
+  moodToneFive: { borderColor: "rgba(158, 111, 202, 0.4)", backgroundColor: "rgba(158, 111, 202, 0.13)" },
+  moodSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, moodFace: { fontSize: 24 }, moodLabel: { color: c.muted, fontSize: 10, fontWeight: "600" },
   moodHint: { marginTop: 3, color: c.greenDark, fontSize: 10, lineHeight: 15 }, supportChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }, supportChip: { minHeight: 32, alignItems: "center", justifyContent: "center", paddingHorizontal: 9, borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }, supportChipActive: { borderColor: c.green, backgroundColor: c.greenSoft }, supportChipText: { color: c.muted, fontSize: 10 },
   nextStep: { marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: c.greenSoft }, draftStatus: { marginTop: 8, color: c.muted2, fontSize: 9, lineHeight: 14 },
   noteCaption: { marginTop: 11 }, noteInput: { minHeight: 72, textAlignVertical: "top" }, successText: { marginTop: 8, color: c.greenDark, fontSize: 11, lineHeight: 16 }, historyRow: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, historyMood: { marginLeft: "auto", color: c.ink, fontSize: 10 },
@@ -2153,11 +2176,11 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   mobileReflectionQuestion: { gap: 7, marginTop: 11, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line },
   reflectionPrivacy: { marginBottom: 12, padding: 9, borderRadius: 7, backgroundColor: c.greenSoft },
   reflectionChoices: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  reflectionChoice: { flexGrow: 1, flexBasis: "47%", minHeight: 39, alignItems: "center", justifyContent: "center", paddingHorizontal: 6, borderWidth: 1, borderColor: c.line, borderRadius: 7 },
-  reflectionToneOne: { borderColor: c.background === "#000000" ? "#573239" : "#edd2d4", backgroundColor: c.background === "#000000" ? "#291c20" : "#fff0ef" },
-  reflectionToneTwo: { borderColor: c.background === "#000000" ? "#574a2f" : "#eddfbd", backgroundColor: c.background === "#000000" ? "#282215" : "#fff8e7" },
-  reflectionToneThree: { borderColor: c.background === "#000000" ? "#304d60" : "#d3e2f0", backgroundColor: c.background === "#000000" ? "#19252e" : "#edf6ff" },
-  reflectionToneFour: { borderColor: c.background === "#000000" ? "#31553e" : "#cde7d7", backgroundColor: c.background === "#000000" ? "#19271d" : "#effaf2" },
+  reflectionChoice: { flexGrow: 1, flexBasis: "47%", minHeight: 46, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, borderWidth: 1, borderColor: c.line, borderRadius: 8 },
+  reflectionToneOne: { borderColor: c.background === "#000000" ? "#573239" : "#e8bbb5", backgroundColor: c.background === "#000000" ? "#291c20" : "#ffe6e4" },
+  reflectionToneTwo: { borderColor: c.background === "#000000" ? "#574a2f" : "#e3c66f", backgroundColor: c.background === "#000000" ? "#282215" : "#fff0c4" },
+  reflectionToneThree: { borderColor: c.background === "#000000" ? "#304d60" : "#aacfe5", backgroundColor: c.background === "#000000" ? "#19252e" : "#deefff" },
+  reflectionToneFour: { borderColor: c.background === "#000000" ? "#31553e" : "#a8d4b4", backgroundColor: c.background === "#000000" ? "#19271d" : "#def5e5" },
   reflectionChoiceSelected: { borderWidth: 2, borderColor: c.blue, backgroundColor: c.blueSoft },
-  reflectionChoiceText: { color: c.ink, fontSize: 9, fontWeight: "600", textAlign: "center" },
+  reflectionChoiceText: { color: c.ink, fontSize: 10, fontWeight: "600", lineHeight: 14, textAlign: "center" },
 });
