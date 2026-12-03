@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, CalendarDays, Check, ChevronDown,
+  Activity, ArrowDown, ArrowDownToLine, ArrowLeft, ArrowRight, BookHeart, CalendarDays, Check, ChevronDown, Languages,
   CheckCheck, CircleHelp, Compass, CornerUpLeft, Download, Eye, EyeOff,
   FileDown, Flame, Forward, Heart, LogOut, Menu, MessageCircle, Moon,
   LayoutDashboard, MoreHorizontal, Pencil, Plus, Search, Send, Settings, ShieldCheck, Smile,
@@ -9,6 +9,8 @@ import {
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createPortal } from "react-dom";
 import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
+import { observeDomLanguage } from "./dom-i18n";
+import type { Language } from "../mobile/i18n";
 import type { AppRole, ChatMessage, Conversation, MessageDelivery, MessageReaction, Profile } from "./supabase";
 
 type AuthMode = "signin" | "signup";
@@ -59,6 +61,15 @@ type ConfirmationRequest = {
   onConfirm: () => void;
 };
 
+function LanguageToggle({ language, onToggle }: { language: Language; onToggle: () => void }) {
+  return (
+    <button type="button" className="language-toggle" onClick={onToggle} title="Switch language" aria-label="Switch language">
+      <Languages size={14} />
+      {language === "en" ? "Kinyarwanda" : "English"}
+    </button>
+  );
+}
+
 function ConfirmationDialog({ request, onClose }: { request: ConfirmationRequest | null; onClose: () => void }) {
   if (!request || typeof document === "undefined") return null;
   return createPortal(
@@ -82,8 +93,15 @@ export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dark, setDark] = useState(() => localStorage.getItem("gwiza-theme") === "dark");
+  const [language, setLanguage] = useState<Language>(() => localStorage.getItem("gwiza-language") === "rw" ? "rw" : "en");
   const [installPrompt, setInstallPrompt] = useState<InstallEvent | null>(null);
   const [notice, setNotice] = useState("");
+  const toggleLanguage = () => setLanguage((current) => current === "en" ? "rw" : "en");
+
+  useEffect(() => {
+    localStorage.setItem("gwiza-language", language);
+    return observeDomLanguage(language);
+  }, [language]);
 
   useEffect(() => {
     if (!notice) return;
@@ -166,6 +184,7 @@ export default function App() {
   if (session && profile?.role === "pending_school") {
     return <main className="pending-approval-page">
       <section className="pending-approval-card">
+        <LanguageToggle language={language} onToggle={toggleLanguage} />
         <img src="/gwiza-logo.png" alt="" />
         <span className="eyebrow">SCHOOL ACCESS REVIEW</span>
         <h1>Request received<span>.</span></h1>
@@ -178,18 +197,20 @@ export default function App() {
     </main>;
   }
   if (session && profile) {
-    return <Workspace session={session} profile={profile} dark={dark} onToggleTheme={toggleTheme} onNotice={setNotice} notice={notice} />;
+    return <Workspace session={session} profile={profile} dark={dark} onToggleTheme={toggleTheme} language={language} onToggleLanguage={toggleLanguage} onNotice={setNotice} notice={notice} />;
   }
   if (session && !profile) {
     return <div className="loading-screen"><div className="loading-mark">g</div><span>{notice || "Preparing your private space…"}</span></div>;
   }
-  return <Landing dark={dark} onToggleTheme={toggleTheme} installPrompt={installPrompt} onInstallConsumed={() => setInstallPrompt(null)} notice={notice} />;
+  return <Landing dark={dark} language={language} onToggleLanguage={toggleLanguage} onToggleTheme={toggleTheme} installPrompt={installPrompt} onInstallConsumed={() => setInstallPrompt(null)} notice={notice} />;
 }
 
 function Landing({
-  dark, onToggleTheme, installPrompt, onInstallConsumed, notice,
+  dark, language, onToggleLanguage, onToggleTheme, installPrompt, onInstallConsumed, notice,
 }: {
   dark: boolean;
+  language: Language;
+  onToggleLanguage: () => void;
   onToggleTheme: () => void;
   installPrompt: InstallEvent | null;
   onInstallConsumed: () => void;
@@ -319,6 +340,8 @@ function Landing({
             androidUrl={androidUrl}
             installAvailable={Boolean(installPrompt)}
             message={installMessage}
+            language={language}
+            onToggleLanguage={onToggleLanguage}
             onBack={() => { setShowGuide(null); setInstallMessage(""); }}
             onInstall={() => void startInstall()}
           />
@@ -327,6 +350,7 @@ function Landing({
             <div className="brand-row">
               <img className="brand-logo" src="/gwiza-logo.png" alt="GWIZA APP" />
               <span className="brand-name">GWIZA APP<span className="brand-dot">.</span></span>
+              <LanguageToggle language={language} onToggle={onToggleLanguage} />
               <button className="icon-button welcome-theme" onClick={onToggleTheme} aria-label="Toggle color theme">
                 {dark ? <Sun size={17} /> : <Moon size={17} />}
               </button>
@@ -368,6 +392,7 @@ function Landing({
       <section className="auth-panel">
         <div className="auth-topline">
           <span className="eyebrow">YOUR SPACE, YOUR PACE</span>
+          <LanguageToggle language={language} onToggle={onToggleLanguage} />
           <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle color theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
         </div>
         <div className="auth-content">
@@ -472,12 +497,14 @@ function Landing({
 }
 
 function InstallGuide({
-  kind, androidUrl, installAvailable, message, onBack, onInstall,
+  kind, androidUrl, installAvailable, message, language, onToggleLanguage, onBack, onInstall,
 }: {
   kind: "phone" | "desktop";
   androidUrl: string | undefined;
   installAvailable: boolean;
   message: string;
+  language: Language;
+  onToggleLanguage: () => void;
   onBack: () => void;
   onInstall: () => void;
 }) {
@@ -491,6 +518,7 @@ function InstallGuide({
       <header className="guide-topbar">
         <button className="guide-back" onClick={onBack}><ArrowLeft size={15} /> Back</button>
         <span className="guide-brand"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</span>
+        <LanguageToggle language={language} onToggle={onToggleLanguage} />
       </header>
       <div className="guide-main">
         <div className={`guide-device ${isPhone ? "phone-device" : "desktop-device"}`} aria-hidden="true">
@@ -525,11 +553,13 @@ function InstallGuide({
 }
 
 function Workspace({
-  session, profile, dark, onToggleTheme, onNotice, notice,
+  session, profile, dark, language, onToggleLanguage, onToggleTheme, onNotice, notice,
 }: {
   session: Session;
   profile: Profile;
   dark: boolean;
+  language: Language;
+  onToggleLanguage: () => void;
   onToggleTheme: () => void;
   onNotice: (message: string) => void;
   notice: string;
@@ -665,6 +695,7 @@ function Workspace({
       <header className="mobile-header">
         <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
         <button className="mobile-brand" onClick={() => { setView(homeView); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
+        <LanguageToggle language={language} onToggle={onToggleLanguage} />
         <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
       </header>
       <aside className={`sidebar ${mobileNav ? "nav-open" : ""}`}>
@@ -672,6 +703,7 @@ function Workspace({
           <button className="sidebar-home" onClick={() => { setView(homeView); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home">
             <img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span>
           </button>
+          <LanguageToggle language={language} onToggle={onToggleLanguage} />
           <button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button>
         </div>
         <div className="sidebar-community"><span className="community-dot" /> GWIZA COMMUNITY</div>
@@ -707,6 +739,7 @@ function Workspace({
           <div className="topbar-actions">
             <span className="topbar-date"><CalendarDays size={14} />{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span>
             <button className="topbar-icon" onClick={onToggleTheme} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
+            <LanguageToggle language={language} onToggle={onToggleLanguage} />
             <button className="topbar-icon" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open profile and settings"><Settings size={16} /></button>
             <button className="topbar-profile" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open your profile settings">
               <span className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</span>
@@ -867,7 +900,7 @@ function SchoolPortal({ profile, onNotice }: { profile: Profile; onNotice: (mess
     </div>
     <section className="admin-card member-admin"><div className="admin-card-heading"><div><span className="eyebrow">YOUR SCHOOL</span><h2>Student accounts</h2></div><span className="members-count">{students.length} students</span></div>
       <label className="member-search">Search students<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Student name" /></label>
-      <div className="member-table">{filtered.map((student) => <div className="member-table-row" key={student.id}><span className="avatar avatar-mini">{initials(student.display_name)}</span><div><b>{student.display_name}</b><small>{student.school || profile.school}</small></div><button className="soft-button danger-action member-delete" disabled={busy} onClick={() => setConfirmation({ title: "Permanently delete this student?", message: `${student.display_name}'s login, journal, check-ins, reflections and messages will be permanently deleted.`, confirmLabel: "Delete permanently", onConfirm: () => void deleteStudent(student) })}><Trash2 size={12} /> Delete</button></div>)}{!filtered.length && <p className="member-more">No student accounts match this search.</p>}</div>
+      <div className="member-table">{filtered.map((student) => <div className="member-table-row" key={student.id}><span className="avatar avatar-mini">{initials(student.display_name)}</span><div><b data-no-translate>{student.display_name}</b><small data-no-translate>{student.school || profile.school}</small></div><button className="soft-button danger-action member-delete" disabled={busy} onClick={() => setConfirmation({ title: "Permanently delete this student?", message: `${student.display_name}'s login, journal, check-ins, reflections and messages will be permanently deleted.`, confirmLabel: "Delete permanently", onConfirm: () => void deleteStudent(student) })}><Trash2 size={12} /> Delete</button></div>)}{!filtered.length && <p className="member-more">No student accounts match this search.</p>}</div>
     </section>
     <AdminGroupManager profiles={students} onNotice={onNotice} />
     <p className="admin-footnote"><MessageCircle size={13} /> Each student is automatically added to this school's anonymous student chat. Members appear there under anonymous aliases.</p>
@@ -1022,7 +1055,7 @@ function PsychologistPortal({ profile, onNotice, onOpenStudent }: {
         const slot = slots.find((value) => value.id === item.slot_id);
         const student = students.get(item.student_id);
         return <article className="psych-request-row" key={item.id}>
-          <div className="psych-request-copy"><span className={`appointment-status status-${item.status}`}>{item.status}</span><h3>{student?.display_name || "Student"}</h3><span>{slot ? formatSessionDate(slot.starts_at) : "Scheduled session"}</span>{item.student_message && <p>{item.student_message}</p>}</div>
+          <div className="psych-request-copy"><span className={`appointment-status status-${item.status}`}>{item.status}</span><h3 data-no-translate>{student?.display_name || "Student"}</h3><span>{slot ? formatSessionDate(slot.starts_at) : "Scheduled session"}</span>{item.student_message && <p data-no-translate>{item.student_message}</p>}</div>
           <div className="psych-request-actions">
             {item.conversation_id && student && <button className="soft-button" onClick={() => onOpenStudent(student)}><MessageCircle size={13} /> Chat</button>}
             {(item.status === "requested" || item.status === "confirmed") && <input type="url" aria-label="Google Meet or video call link" placeholder="Google Meet link (optional)" value={meetingLinks[item.id] ?? item.meeting_url ?? ""} onChange={(event) => setMeetingLinks((current) => ({ ...current, [item.id]: event.target.value }))} />}
@@ -1093,7 +1126,7 @@ function AppointmentsPortal({ profile, onNotice }: { profile: Profile; onNotice:
           const psychologist = psychologists.get(slot.psychologist_id);
           return <article className="appointment-slot" key={slot.id}>
             <div className="appointment-slot-date"><CalendarDays size={17} /><span>{formatSessionDate(slot.starts_at)}</span></div>
-            <b>{psychologist?.display_name || "Verified psychologist"}</b><small>{psychologist?.school || "GWIZA psychologist"} · {Math.round((new Date(slot.ends_at).getTime() - new Date(slot.starts_at).getTime()) / 60_000)} min</small>
+            <b data-no-translate>{psychologist?.display_name || "Verified psychologist"}</b><small>{psychologist?.school ? <span data-no-translate>{psychologist.school}</span> : "GWIZA psychologist"} · {Math.round((new Date(slot.ends_at).getTime() - new Date(slot.starts_at).getTime()) / 60_000)} min</small>
             <label>Optional note for the psychologist<textarea value={messageBySlot[slot.id] ?? ""} onChange={(event) => setMessageBySlot((current) => ({ ...current, [slot.id]: event.target.value }))} maxLength={1000} rows={2} placeholder="Share what would help prepare for the session." /></label>
             <button className="primary-button" disabled={busySlot !== ""} onClick={() => void book(slot)}>{busySlot === slot.id ? "Sending request…" : "Request this time"} <ArrowRight size={14} /></button>
           </article>;
@@ -1268,7 +1301,7 @@ function HomeDashboard({ profile, professionals, onlineIds, onNavigate, onOpenPr
               const online = onlineIds.has(person.id);
               return <button className="home-professional-card" key={person.id} onClick={() => onOpenProfessional(person)} aria-label={`Start a chat with verified psychologist ${person.display_name}`}>
                 <span className="home-professional-avatar">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}<i className={online ? "is-online" : ""} /></span>
-                <b>{person.display_name}</b>
+                <b data-no-translate>{person.display_name}</b>
                 <small>{person.school || "Verified psychologist"}</small>
                 <span className={`home-professional-status ${online ? "is-online" : ""}`}>{online ? "Online now" : "Verified psychologist"}</span>
               </button>;
@@ -1911,7 +1944,7 @@ function NewGroup({ people, profile, onClose, onCreated, onNotice }: { people: P
     }
   }
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal-card" onSubmit={(event) => void create(event)}><div className="modal-heading"><div><span className="eyebrow">MAKE A SPACE TOGETHER</span><h2>Start a group</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><label>Group name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="A name that feels welcoming" maxLength={70} required /></label><div className="member-picker"><span className="form-caption">INVITE PEOPLE</span>{people.map((person) => <label className="member-option" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} /><span className="avatar avatar-mini">{initials(person.display_name)}</span><span>{person.display_name}</span></label>)}</div><button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create group"} <ArrowRight size={16} /></button></form></div>,
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="modal-card" onSubmit={(event) => void create(event)}><div className="modal-heading"><div><span className="eyebrow">MAKE A SPACE TOGETHER</span><h2>Start a group</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><label>Group name<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="A name that feels welcoming" maxLength={70} required /></label><div className="member-picker"><span className="form-caption">INVITE PEOPLE</span>{people.map((person) => <label className="member-option" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} /><span className="avatar avatar-mini">{initials(person.display_name)}</span><span data-no-translate>{person.display_name}</span></label>)}</div><button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create group"} <ArrowRight size={16} /></button></form></div>,
     document.body,
   );
 }
@@ -1928,7 +1961,7 @@ function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds
         <div className="avatar-status-wrap avatar-large-wrap"><div className="avatar avatar-large">{person.avatar_url ? <img src={person.avatar_url} alt="" /> : initials(person.display_name)}</div>{online && <i className="status-dot" aria-label="Online" />}</div>
         <span className="community-card-tag">{professional ? <><ShieldCheck size={12} /> Verified psychologist</> : online ? "Online" : "Community member"}</span>
       </div>
-      <h3>{person.display_name}</h3><span className="person-school">{person.school || (professional ? "Verified GWIZA professional" : "GWIZA community")}</span>
+      <h3 data-no-translate>{person.display_name}</h3><span className="person-school" data-no-translate>{person.school || (professional ? "Verified GWIZA professional" : "GWIZA community")}</span>
       <button className="soft-button" onClick={() => onOpen(person)}><MessageCircle size={14} /> {professional ? "Connect privately" : "Say hello"}</button>
     </article>;
   };
@@ -2225,7 +2258,7 @@ function Journal({ profile }: { profile: Profile }) {
     if (error) setMessage(error.message);
     else { if (selected?.id === entry.id) newEntry(); await load(); }
   }
-  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button type="button" className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{!selected && <><div className="journal-paths" aria-label="Choose a reflection style">{prompts.map((choice) => <button type="button" key={choice.id} className={`journal-path ${selectedPath === choice.id ? "selected" : ""}`} onClick={() => choosePrompt(choice.id)}>{choice.label}</button>)}</div><div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button type="button" onClick={() => choosePrompt(prompts[Math.floor(Math.random() * prompts.length)].id)}>Another prompt <ArrowRight size={12} /></button></div></>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div><small className="draft-status">{draftReadyKey === draftKey && (title || content) ? "Draft saved in this browser tab." : "Drafts stay in this tab while you write."}</small></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b>{entry.title}</b><small>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => setConfirmation({ title: "Delete this reflection?", message: "This private journal entry will be permanently deleted. This cannot be undone.", confirmLabel: "Delete reflection", onConfirm: () => void remove(entry) })} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div><ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} /></section>;
+  return <section className="content-page"><div className="page-heading"><div><span className="eyebrow">A PRIVATE PLACE TO UNWIND</span><h1>Your journal<span className="heading-period">.</span></h1><p>Write for yourself. Nothing here has to be perfect.</p></div><div className="page-heading-art journal-art"><BookHeart size={24} /></div></div><div className="journal-layout"><div className="journal-editor"><div className="editor-top"><span className="eyebrow">{selected ? "YOUR REFLECTION" : "A NEW PAGE"}</span><button type="button" className="soft-button small-soft-button" onClick={newEntry}><Plus size={14} /> New reflection</button></div>{!selected && <><div className="journal-paths" aria-label="Choose a reflection style">{prompts.map((choice) => <button type="button" key={choice.id} className={`journal-path ${selectedPath === choice.id ? "selected" : ""}`} onClick={() => choosePrompt(choice.id)}>{choice.label}</button>)}</div><div className="journal-prompt"><span>✳ A GENTLE PROMPT</span><p>{prompt}</p><button type="button" onClick={() => choosePrompt(prompts[Math.floor(Math.random() * prompts.length)].id)}>Another prompt <ArrowRight size={12} /></button></div></>}<form onSubmit={(event) => void save(event)}><input className="journal-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give today a name…" maxLength={80} /><textarea className="journal-writing" value={content} onChange={(event) => setContent(event.target.value)} placeholder="Start anywhere. A moment, a thought, a feeling…" maxLength={10000} /><div className="editor-bottom"><span>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length} / 10,000</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save reflection"} <Check size={15} /></button></div></form>{message && <p className="inline-feedback" role="status">{message}</p>}<div className="private-foot"><ShieldCheck size={13} /> Your journal is private to your account.</div><small className="draft-status">{draftReadyKey === draftKey && (title || content) ? "Draft saved in this browser tab." : "Drafts stay in this tab while you write."}</small></div><aside className="journal-entries"><div className="entries-heading"><span className="form-caption">PAST REFLECTIONS</span><span>{entries.length}</span></div>{entries.map((entry) => <article className={`entry-card ${selected?.id === entry.id ? "selected" : ""}`} key={entry.id}><button className="entry-open" onClick={() => { setSelected(entry); setTitle(entry.title); setContent(entry.content); setPrompt(""); setMessage(""); }}><span className="entry-date">{new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(entry.created_at))}</span><b data-no-translate>{entry.title}</b><small data-no-translate>{entry.content.slice(0, 86)}{entry.content.length > 86 ? "…" : ""}</small></button><button className="icon-button entry-delete" onClick={() => setConfirmation({ title: "Delete this reflection?", message: "This private journal entry will be permanently deleted. This cannot be undone.", confirmLabel: "Delete reflection", onConfirm: () => void remove(entry) })} aria-label={`Delete ${entry.title}`}><X size={14} /></button></article>)}{!entries.length && <div className="entry-empty"><BookHeart size={18} /><p>Your saved reflections will be here. Just you, and your words.</p></div>}<div className="journal-kindness">You don't need to have it all figured out to begin.</div></aside></div><ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} /></section>;
 }
 
 function SettingsPage({ profile, session }: { profile: Profile; session: Session }) {
@@ -2579,7 +2612,7 @@ function AdminPortal() {
       <section className={`admin-card member-admin ${adminTab === "community" ? "" : "admin-section-hidden"}`}>
         <div className="admin-card-heading"><div><span className="eyebrow">COMMUNITY CARE</span><h2>Members</h2></div><span className="members-count">{profiles.length} accounts</span></div>
         <label className="member-search">Search members<input type="search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Name, school, or role" /></label>
-        <div className="member-table">{filteredProfiles.map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || roleLabel(person.role)}</small></div><span className="admin-role-pill">{roleLabel(person.role)}</span>{person.role !== "admin" && person.role !== "school" && <button type="button" className="soft-button danger-action member-delete" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this account?", message: `${person.display_name}'s account and associated profile, messages, journals, check-ins, sessions, memberships, and photos will be permanently deleted. This cannot be undone.`, confirmLabel: deletingUserId === person.id ? "Deleting…" : "Delete permanently", onConfirm: () => void deleteUser(person) })} aria-label={`Permanently delete ${person.display_name}`}><Trash2 size={12} />{deletingUserId === person.id ? "Deleting…" : "Delete"}</button>}{person.role === "school" && <small className="school-delete-hint">Use the school Danger Zone above</small>}</div>)}{!filteredProfiles.length && <p className="member-more">No community members match that search.</p>}</div>
+        <div className="member-table">{filteredProfiles.map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b data-no-translate>{person.display_name}</b><small>{person.school ? <span data-no-translate>{person.school}</span> : roleLabel(person.role)}</small></div><span className="admin-role-pill">{roleLabel(person.role)}</span>{person.role !== "admin" && person.role !== "school" && <button type="button" className="soft-button danger-action member-delete" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this account?", message: `${person.display_name}'s account and associated profile, messages, journals, check-ins, sessions, memberships, and photos will be permanently deleted. This cannot be undone.`, confirmLabel: deletingUserId === person.id ? "Deleting…" : "Delete permanently", onConfirm: () => void deleteUser(person) })} aria-label={`Permanently delete ${person.display_name}`}><Trash2 size={12} />{deletingUserId === person.id ? "Deleting…" : "Delete"}</button>}{person.role === "school" && <small className="school-delete-hint">Use the school Danger Zone above</small>}</div>)}{!filteredProfiles.length && <p className="member-more">No community members match that search.</p>}</div>
       </section>
       <div className={adminTab === "community" ? "" : "admin-section-hidden"}><AdminGroupManager profiles={profiles} onNotice={setMessage} /></div>
       {adminTab === "overview" && <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Mood categories and school results with fewer than five responses are suppressed.</p>}

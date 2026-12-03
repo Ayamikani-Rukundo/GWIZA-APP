@@ -75,6 +75,7 @@ img { display: block; max-width: 100%; }
 .pending-approval-card > div b { font-size: 11px; overflow-wrap: anywhere; }
 .pending-approval-card .pending-approval-hint { border-top: 1px solid var(--line); padding-top: 12px; }
 .pending-approval-card > button { justify-self: start; }
+.pending-approval-card > .language-toggle { justify-self: end; }
 
 .landing { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(420px, .95fr); width: 100%; height: 100vh; height: 100svh; min-height: 650px; overflow: hidden; background: var(--page); }
 .welcome-panel { position: relative; display: flex; flex-direction: column; overflow: hidden; height: 100%; min-height: 0; padding: 19px clamp(30px, 4vw, 65px) 15px; background-image: radial-gradient(circle, rgb(44 129 166 / 15%) 1px, transparent 1.5px), repeating-linear-gradient(135deg, transparent 0 43px, rgb(58 152 100 / 7%) 43px 44px, transparent 44px 86px), linear-gradient(145deg, #eaf3f7, #f3f9f9); background-size: 22px 22px, 360px 270px, auto; }
@@ -86,6 +87,9 @@ img { display: block; max-width: 100%; }
 .brand-name, .sidebar-brand > span, .sidebar-home > span { font: 800 19px "Manrope", sans-serif; letter-spacing: -.8px; }
 .brand-dot, .heading-period { color: var(--green); }
 .welcome-theme { display: none !important; margin-left: auto; }
+.language-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 29px; border: 1px solid var(--line); border-radius: 6px; padding: 0 8px; background: var(--surface); color: var(--ink); font-size: 8px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.language-toggle:hover { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); }
+.brand-row > .language-toggle { margin-left: auto; }
 .welcome-main { position: relative; z-index: 1; display: flex; flex: 1; flex-direction: column; justify-content: center; min-height: 0; padding: 8px 0 12px; }
 .welcome-copy { width: min(100%, 590px); }
 .eyebrow { display: flex; align-items: center; gap: 7px; color: var(--green-dark); font-size: 9px; font-weight: 700; letter-spacing: 1.35px; }
@@ -167,6 +171,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .guide-back { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 6px 0; background: transparent; color: var(--muted); font-size: 10px; font-weight: 700; cursor: pointer; }
 .guide-brand { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: 10px; font-weight: 800; letter-spacing: .3px; }
 .guide-brand img { width: 23px; height: 23px; border-radius: 50%; }
+.guide-topbar > .language-toggle { margin-left: auto; }
 .guide-main { display: grid; flex: 1; grid-template-columns: minmax(132px, .72fr) minmax(0, 1.5fr); align-items: center; gap: clamp(18px, 3vw, 40px); padding: 4px 0 15px; }
 .guide-device { position: relative; display: grid; place-items: center; width: 100%; max-width: 210px; height: 230px; justify-self: center; }
 .device-screen { position: relative; display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 7px; width: 84%; height: 89%; overflow: hidden; border: 1px solid #dbe5dc; background: var(--surface); box-shadow: 0 17px 35px rgb(38 68 45 / 12%); }
@@ -226,6 +231,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .workspace-main { position: relative; z-index: 1; flex: 1 1 0; width: auto; min-width: 0; min-height: 100vh; overflow-x: clip; margin-left: var(--sidebar-width); background: transparent; }
 .sidebar { position: fixed; z-index: 15; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; width: var(--sidebar-width); padding: 16px 12px 9px; border-right: 1px solid var(--line); background: var(--surface); }
 .sidebar-brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 18px; }
+.sidebar-brand > .language-toggle { margin-left: auto; }
 .sidebar-brand img { width: 31px; height: 31px; border-radius: 50%; }
 .sidebar-home { display: flex; align-items: center; gap: 9px; min-width: 0; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .sidebar-home:hover { color: var(--green-dark); }
@@ -841,6 +847,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .app-shell { display: block; width: 100%; min-height: 100dvh; }
   .workspace-topbar { display: none; }
   .mobile-header { position: sticky; z-index: 13; top: 0; display: flex; align-items: center; justify-content: space-between; height: 49px; padding: 0 11px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .mobile-header .language-toggle { min-height: 27px; padding-inline: 6px; font-size: 7px; }
   .mobile-brand { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: var(--ink); font: 800 13px "Manrope", sans-serif; cursor: pointer; }
   .mobile-brand img { width: 24px; height: 24px; border-radius: 50%; }
   .sidebar { z-index: 30; width: min(306px, 91vw); transform: translateX(-105%); transition: transform .2s ease; box-shadow: none; }

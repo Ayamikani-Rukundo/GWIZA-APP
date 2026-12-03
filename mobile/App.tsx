@@ -1,8 +1,8 @@
 import "react-native-url-polyfill/auto";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, View, type ScrollViewInstance,
+  ActivityIndicator, Alert as NativeAlert, Animated, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable as NativePressable, ScrollView,
+  StyleSheet, Text as NativeText, TextInput as NativeTextInput, View, type ScrollViewInstance,
 } from "react-native";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import { StatusBar as ExpoStatusBar } from "expo-status-bar";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { translateText, type Language } from "./i18n";
 
 type Role = "student" | "school" | "pending_school" | "psychologist" | "admin";
 type SchoolOption = { id: string; name: string; nesa_code: string | null; is_registered: boolean; is_pending: boolean };
@@ -29,6 +30,71 @@ type Reaction = { message_id: string; emoji: string; reaction_count: number; rea
 type Delivery = { message_id: string; recipient_count: number; read_count: number };
 type Screen = "home" | "messages" | "checkin" | "journal" | "appointments" | "school" | "care" | "admin" | "profile";
 type Mood = { score: number; face: string; label: string };
+const LanguageContext = createContext<{
+  language: Language;
+  toggleLanguage: () => void;
+}>({ language: "en", toggleLanguage: () => undefined });
+let activeMobileLanguage: Language = "en";
+const Alert = {
+  alert(...args: Parameters<typeof NativeAlert.alert>) {
+    const [title, message, buttons, options] = args;
+    const localizedButtons = buttons?.map((button) => ({
+      ...button,
+      text: button.text ? translateText(button.text, activeMobileLanguage) : button.text,
+    }));
+    NativeAlert.alert(
+      title ? translateText(title, activeMobileLanguage) : "",
+      message ? translateText(message, activeMobileLanguage) : message,
+      localizedButtons,
+      options,
+    );
+  },
+};
+
+function Text({ children, translate = true, ...props }: React.ComponentProps<typeof NativeText> & { translate?: boolean }) {
+  const { language } = useContext(LanguageContext);
+  const localized = translate
+    ? React.Children.map(children, (child) => typeof child === "string" ? translateText(child, language) : child)
+    : children;
+  return <NativeText {...props}>{localized}</NativeText>;
+}
+
+function TextInput({ placeholder, accessibilityLabel, accessibilityHint, ...props }: React.ComponentProps<typeof NativeTextInput>) {
+  const { language } = useContext(LanguageContext);
+  return (
+    <NativeTextInput
+      {...props}
+      placeholder={placeholder ? translateText(placeholder, language) : placeholder}
+      accessibilityLabel={accessibilityLabel ? translateText(accessibilityLabel, language) : accessibilityLabel}
+      accessibilityHint={accessibilityHint ? translateText(accessibilityHint, language) : accessibilityHint}
+    />
+  );
+}
+
+function Pressable({ accessibilityLabel, accessibilityHint, ...props }: React.ComponentProps<typeof NativePressable>) {
+  const { language } = useContext(LanguageContext);
+  return (
+    <NativePressable
+      {...props}
+      accessibilityLabel={accessibilityLabel ? translateText(accessibilityLabel, language) : accessibilityLabel}
+      accessibilityHint={accessibilityHint ? translateText(accessibilityHint, language) : accessibilityHint}
+    />
+  );
+}
+
+function LanguageButton({ styles }: { styles: ReturnType<typeof makeStyles> }) {
+  const { language, toggleLanguage } = useContext(LanguageContext);
+  return (
+    <Pressable
+      style={styles.languageButton}
+      onPress={toggleLanguage}
+      accessibilityRole="button"
+      accessibilityLabel={language === "en" ? "Switch language" : "Hindura ururimi"}
+    >
+      <Text style={styles.languageButtonText}>{language === "en" ? "Kinyarwanda" : "English"}</Text>
+    </Pressable>
+  );
+}
 
 const config = Constants.expoConfig?.extra as { supabaseUrl?: string; supabaseAnonKey?: string; apiBaseUrl?: string } | undefined;
 const authStorage = {
@@ -56,6 +122,7 @@ export default function App() {
   const [homeVersion, setHomeVersion] = useState(0);
   const [pendingProfessionalId, setPendingProfessionalId] = useState("");
   const [dark, setDark] = useState(false);
+  const [language, setLanguage] = useState<Language>("en");
   const [error, setError] = useState("");
   const screenOpacity = useRef(new Animated.Value(0)).current;
   const screenOffset = useRef(new Animated.Value(7)).current;
@@ -77,6 +144,20 @@ export default function App() {
       if (active) setDark(value === "dark");
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not load your display settings.");
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    activeMobileLanguage = language;
+  }, [language]);
+
+  useEffect(() => {
+    let active = true;
+    void SecureStore.getItemAsync("gwiza-language").then((value) => {
+      if (active && value === "rw") setLanguage("rw");
+    }).catch((reason: unknown) => {
+      if (active) setError(reason instanceof Error ? reason.message : "Could not load your language setting.");
     });
     return () => { active = false; };
   }, []);
@@ -160,7 +241,18 @@ export default function App() {
     });
   }
 
+  const toggleLanguage = useCallback(() => {
+    setLanguage((value) => {
+      const next: Language = value === "en" ? "rw" : "en";
+      void SecureStore.setItemAsync("gwiza-language", next).catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : "Could not save your language setting.");
+      });
+      return next;
+    });
+  }, []);
+
   return (
+    <LanguageContext.Provider value={{ language, toggleLanguage }}>
     <SafeAreaProvider>
       <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
         <ExpoStatusBar style={dark ? "light" : "dark"} />
@@ -171,10 +263,11 @@ export default function App() {
         ) : profile.role === "pending_school" ? (
           <View style={styles.screen}>
             <View style={[styles.card, styles.pageContent]}>
+              <LanguageButton styles={styles} />
               <Text style={styles.eyebrow}>SCHOOL ACCESS REVIEW</Text>
               <Text style={styles.pageTitle}>Request received</Text>
               <Text style={styles.smallMuted}>The GWIZA administrator will verify the request with the school before enabling access. No confirmation email or code is needed.</Text>
-              <Text style={styles.label}>SCHOOL</Text><Text style={styles.chatName}>{profile.school ?? "Participating school"}</Text>
+              <Text style={styles.label}>SCHOOL</Text><Text style={styles.chatName} translate={false}>{profile.school ?? "Participating school"}</Text>
               <Text style={styles.label}>REQUEST EMAIL</Text><Text style={styles.chatName}>{session.user.email}</Text>
               <Text style={styles.smallMuted}>After approval, sign in with the email and password you chose. The GWIZA administrator should verify your request using a known school contact.</Text>
               <Pressable style={styles.primary} onPress={() => void backend!.auth.signOut()}><Text style={styles.primaryText}>Sign out</Text></Pressable>
@@ -187,6 +280,7 @@ export default function App() {
               <Pressable style={styles.topTitle} onPress={() => { setChatOpen(false); setScreen("home"); }} accessibilityRole="button" accessibilityLabel="Return to home">
                 <Text style={styles.brand}>GWIZA APP</Text><Text style={styles.topSubtitle}>A space to share</Text>
               </Pressable>
+              <LanguageButton styles={styles} />
               <Pressable style={styles.themeButton} onPress={toggleTheme}><Text style={styles.themeGlyph}>{dark ? "☀" : "☾"}</Text></Pressable>
             </View>}
             {error ? <Pressable style={styles.errorBanner} onPress={() => setError("")}><Text style={styles.errorText}>{error}  ×</Text></Pressable> : null}
@@ -235,6 +329,7 @@ export default function App() {
         )}
       </SafeAreaView>
     </SafeAreaProvider>
+    </LanguageContext.Provider>
   );
 }
 
@@ -304,6 +399,7 @@ function AuthScreen({ styles, error, onError, onSignedIn }: {
         <View style={styles.backgroundLineTwo} />
       </View>
       <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
+        <View style={{ width: "100%", alignItems: "flex-end", marginBottom: 8 }}><LanguageButton styles={styles} /></View>
         <View style={styles.authLogo}><Image source={require("./assets/gwiza-logo.png")} style={styles.authLogoImage} resizeMode="contain" /></View>
         <Text style={styles.authEyebrow}>GWIZA APP · SCHOOL WELLBEING</Text>
         <Text style={styles.authTitle}>A calmer space{"\n"}<Text style={styles.greenText}>to connect.</Text></Text>
@@ -540,7 +636,7 @@ function MobileSchoolDashboard({ backend: client, profile, styles, onError }: {
       <Pressable style={[styles.primary, busy && styles.disabled]} disabled={busy || !name.trim() || !email.trim() || password.length < 8} onPress={() => void createStudent()}><Text style={styles.primaryText}>{busy ? "Creating…" : "Create student account"}</Text></Pressable>
     </View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Student accounts · {students.length}</Text>
-      {students.map((student) => <View style={styles.memberRow} key={student.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{student.display_name}</Text><Text style={styles.smallMuted}>{student.school}</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => setSelectedDelete(student)}><Text style={styles.dangerButtonText}>Delete</Text></Pressable></View>)}
+      {students.map((student) => <View style={styles.memberRow} key={student.id}><View style={styles.memberCopy}><Text style={styles.chatName} translate={false}>{student.display_name}</Text><Text style={styles.smallMuted} translate={false}>{student.school}</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => setSelectedDelete(student)}><Text style={styles.dangerButtonText}>Delete</Text></Pressable></View>)}
       {!students.length && <Text style={styles.emptyHint}>No students are registered yet.</Text>}
     </View>
     <MobileSchoolCircleManager backend={client} profile={profile} students={students} styles={styles} onError={onError} />
@@ -618,8 +714,8 @@ function MobileSchoolCircleManager({ backend: client, profile, students, styles,
       <Field label="Circle name" value={title} onChangeText={setTitle} styles={styles} />
       <Pressable style={styles.softButton} onPress={() => void saveTitle()} disabled={busy}><Text style={styles.softButtonText}>Save chat name</Text></Pressable>
       <Text style={styles.sectionLabel}>MEMBERS · {studentMembers.length}</Text>
-      {studentMembers.map((member) => <View style={styles.memberRow} key={member.user_id}><View style={styles.memberCopy}><Text style={styles.chatName}>{member.display_name ?? "Anonymous student"}</Text><Text style={styles.smallMuted}>Student alias</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => Alert.alert("Remove from school chat?", "The student can be added back later.", [{ text: "Cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeStudent(member) }])}><Text style={styles.dangerButtonText}>Remove</Text></Pressable></View>)}
-      {notJoined.length > 0 && <><Text style={styles.sectionLabel}>ADD SCHOOL STUDENTS</Text>{notJoined.map((student) => <View style={styles.memberRow} key={student.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{student.display_name}</Text></View><Pressable style={styles.primaryCompact} onPress={() => void addStudent(student)} disabled={busy}><Text style={styles.primaryText}>Add</Text></Pressable></View>)}</>}
+      {studentMembers.map((member) => <View style={styles.memberRow} key={member.user_id}><View style={styles.memberCopy}><Text style={styles.chatName} translate={false}>{member.display_name ?? "Anonymous student"}</Text><Text style={styles.smallMuted}>Student alias</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => Alert.alert("Remove from school chat?", "The student can be added back later.", [{ text: "Cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeStudent(member) }])}><Text style={styles.dangerButtonText}>Remove</Text></Pressable></View>)}
+      {notJoined.length > 0 && <><Text style={styles.sectionLabel}>ADD SCHOOL STUDENTS</Text>{notJoined.map((student) => <View style={styles.memberRow} key={student.id}><View style={styles.memberCopy}><Text style={styles.chatName} translate={false}>{student.display_name}</Text></View><Pressable style={styles.primaryCompact} onPress={() => void addStudent(student)} disabled={busy}><Text style={styles.primaryText}>Add</Text></Pressable></View>)}</>}
       <Pressable style={styles.dangerButton} onPress={() => Alert.alert("Clear all school chat messages?", "This permanently removes messages for everyone but keeps the anonymous school circle active.", [{ text: "Cancel" }, { text: "Clear messages", style: "destructive", onPress: () => void clearMessages() }])} disabled={busy}><Text style={styles.dangerButtonText}>Clear messages</Text></Pressable>
     </>}
   </View>;
@@ -1008,7 +1104,7 @@ function MobileAdminDashboard({ backend: client, styles, onError }: {
     </View>
     <View style={styles.card}><Text style={styles.sectionLabel}>CARE COORDINATION</Text><Text style={styles.sectionTitle}>Book for a student</Text>
       <Text style={styles.smallMuted}>Select a student, then an open psychologist time. The request belongs to that student.</Text>
-      {students.map((student) => <Pressable key={student.id} style={[styles.memberRow, bookingStudentId === student.id && styles.reflectionChoiceSelected]} onPress={() => setBookingStudentId(student.id)}><View style={styles.memberCopy}><Text style={styles.chatName}>{student.display_name}</Text><Text style={styles.smallMuted}>{student.school ?? "Participating school"}</Text></View><Text style={styles.smallMuted}>{bookingStudentId === student.id ? "Selected" : "Choose"}</Text></Pressable>)}
+      {students.map((student) => <Pressable key={student.id} style={[styles.memberRow, bookingStudentId === student.id && styles.reflectionChoiceSelected]} onPress={() => setBookingStudentId(student.id)}><View style={styles.memberCopy}><Text style={styles.chatName} translate={false}>{student.display_name}</Text><Text style={styles.smallMuted} translate={false}>{student.school ?? "Participating school"}</Text></View><Text style={styles.smallMuted}>{bookingStudentId === student.id ? "Selected" : "Choose"}</Text></Pressable>)}
       {!students.length && <Text style={styles.emptyHint}>Students appear here when schools add accounts.</Text>}
       {bookingStudentId ? <Field label="Optional note for psychologist" value={bookingNote} onChangeText={setBookingNote} styles={styles} /> : null}
       {bookableSlots.map((slot) => <View style={styles.mobileRequestCard} key={slot.id}><Text style={styles.chatName}>{mobileDateLabel(slot.starts_at)}</Text><Text style={styles.smallMuted}>{slotPsychologists.get(slot.psychologist_id)?.display_name ?? "Verified psychologist"}</Text><Pressable style={styles.primary} disabled={!bookingStudentId || bookingBusyId !== ""} onPress={() => void bookSession(slot)}><Text style={styles.primaryText}>{bookingBusyId === slot.id ? "Sending request…" : "Book for selected student"}</Text></Pressable></View>)}
@@ -1035,7 +1131,7 @@ function MobileAdminDashboard({ backend: client, styles, onError }: {
     </View>
     <View style={styles.card}><Text style={styles.sectionLabel}>PAYROLL</Text><Text style={styles.sectionTitle}>Record a monthly payment</Text>
       <Text style={styles.smallMuted}>Selected: {psychologists.find((person) => person.id === paymentPsychologistId)?.display_name ?? "Choose a psychologist below"}</Text>
-      {psychologists.map((person) => <Pressable key={person.id} style={styles.softButton} onPress={() => setPaymentPsychologistId(person.id)}><Text style={styles.softButtonText}>{paymentPsychologistId === person.id ? "Selected · " : ""}{person.display_name}</Text></Pressable>)}
+      {psychologists.map((person) => <Pressable key={person.id} style={styles.softButton} onPress={() => setPaymentPsychologistId(person.id)}><Text style={styles.softButtonText} translate={false}>{paymentPsychologistId === person.id ? "Selected · " : ""}{person.display_name}</Text></Pressable>)}
       <Field label="Month (YYYY-MM)" value={paymentPeriod} onChangeText={setPaymentPeriod} placeholder="2026-12" styles={styles} />
       <Field label="Amount · RWF" value={paymentAmount} onChangeText={setPaymentAmount} keyboardType="decimal-pad" styles={styles} />
       <Pressable style={styles.primary} onPress={() => void recordPayment()} disabled={busy || !paymentPsychologistId || !paymentAmount}><Text style={styles.primaryText}>Save pending payment</Text></Pressable>
@@ -1044,7 +1140,7 @@ function MobileAdminDashboard({ backend: client, styles, onError }: {
     {adminTab === "community" && <View style={styles.card}>
       <Text style={styles.sectionLabel}>COMMUNITY ACCOUNTS</Text><Text style={styles.sectionTitle}>Students and professionals</Text>
       <Field label="Search by name, school, or role" value={memberSearch} onChangeText={setMemberSearch} styles={styles} />
-      {visibleMembers.map((person) => <View style={styles.memberRow} key={person.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.school ?? roleLabel(person.role)}</Text></View><Text style={styles.adminMemberRole}>{roleLabel(person.role)}</Text>{person.role === "psychologist" && <Pressable style={styles.deleteStudentButton} onPress={() => Alert.alert("Delete psychologist?", `${person.display_name}'s account and sessions will be permanently deleted.`, [{ text: "Cancel" }, { text: "Delete", style: "destructive", onPress: () => void deletePsychologist(person) }])}><Text style={styles.dangerButtonText}>Delete</Text></Pressable>}</View>)}
+      {visibleMembers.map((person) => <View style={styles.memberRow} key={person.id}><View style={styles.memberCopy}><Text style={styles.chatName} translate={false}>{person.display_name}</Text><Text style={styles.smallMuted} translate={false}>{person.school ?? roleLabel(person.role)}</Text></View><Text style={styles.adminMemberRole}>{roleLabel(person.role)}</Text>{person.role === "psychologist" && <Pressable style={styles.deleteStudentButton} onPress={() => Alert.alert("Delete psychologist?", `${person.display_name}'s account and sessions will be permanently deleted.`, [{ text: "Cancel" }, { text: "Delete", style: "destructive", onPress: () => void deletePsychologist(person) }])}><Text style={styles.dangerButtonText}>Delete</Text></Pressable>}</View>)}
       {!visibleMembers.length && <Text style={styles.emptyHint}>{memberSearch ? "No accounts match your search." : "No student or psychologist accounts yet."}</Text>}
     </View>}
     <MobileConfirmDialog visible={Boolean(selectedSchool)} title="Danger zone: delete school?" message={`${selectedSchool?.name ?? "This school"}, its school account and every student account and record will be permanently removed.`} confirmLabel={busy ? "Deleting…" : "Delete school"} styles={styles} onCancel={() => setSelectedSchool(null)} onConfirm={() => void deleteSchool()} />
@@ -1200,7 +1296,7 @@ function MobileHomeDashboard({ backend: client, profile, styles, onlineIds, onNa
                   </View>
                   {online && <View style={styles.homeProfessionalDot} />}
                 </View>
-                <Text style={styles.homeProfessionalName} numberOfLines={1}>{person.display_name}</Text>
+                <Text style={styles.homeProfessionalName} numberOfLines={1} translate={false}>{person.display_name}</Text>
                 <Text style={styles.homeProfessionalRole} numberOfLines={1}>{person.school || "Verified psychologist"}</Text>
                 <Text style={[styles.homeProfessionalStatus, online && styles.homeProfessionalStatusOnline]}>{online ? "Online now" : "Verified"}</Text>
               </Pressable>;
@@ -1594,7 +1690,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   if (active) return (
     <Animated.View style={{ flex: 1, opacity: paneOpacity, transform: [{ translateY: paneOffset }] }}>
     <KeyboardAvoidingView style={styles.mobileChat} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous" : "Private chat"}</Text></View></View>
+      <View style={styles.chatTop}><Pressable onPress={() => setActive(null)} style={styles.backButton}><Text style={styles.backText}>‹</Text></Pressable><View style={styles.chatTopText}><Text style={styles.sectionTitle}>{active.kind === "anonymous" ? "The anonymous circle" : active.title ?? "Support chat"}</Text><Text style={styles.smallMuted}>{active.kind === "anonymous" ? "Anonymous" : "Private chat"}</Text></View><LanguageButton styles={styles} /></View>
       {active.kind === "anonymous" && <Text style={styles.anonBanner}>Anonymous chat · keep this space private.</Text>}
       <ScrollView
         ref={messageScroll}
@@ -1620,10 +1716,10 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
             <View key={message.id} style={[styles.messageRow, mine ? styles.messageRowMine : styles.messageRowOther]}>
               <View style={[styles.messageBubble, mine ? styles.myBubble : styles.theirBubble]}>
                 <Pressable onPress={() => { setActionMessageId(""); setReactionPickerId(""); setShowEmojiPicker(false); }} onLongPress={() => { setActionMessageId(message.id); setReactionPickerId(""); }} delayLongPress={300}>
-                  {active.kind === "anonymous" && !mine && message.sender_alias ? <Text style={styles.messageAlias}>{message.sender_alias}</Text> : null}
+                  {active.kind === "anonymous" && !mine && message.sender_alias ? <Text style={styles.messageAlias} translate={false}>{message.sender_alias}</Text> : null}
                   {message.is_forwarded ? <Text style={styles.forwardedText}>↗ Forwarded</Text> : null}
-                  {quotedMessage ? <Text style={styles.replyQuote} numberOfLines={2}>↩ {quotedMessage.body}</Text> : null}
-                  <Text style={[styles.messageText, mine && styles.myMessageText]}>{message.body}</Text>
+                  {quotedMessage ? <Text style={styles.replyQuote} numberOfLines={2} translate={false}>↩ {quotedMessage.body}</Text> : null}
+                  <Text style={[styles.messageText, mine && styles.myMessageText]} translate={false}>{message.body}</Text>
                 </Pressable>
                 {message.edited_at ? <Text style={styles.messageEdited}>Edited</Text> : null}
                 {(reactions[message.id]?.length ?? 0) > 0 && <View style={styles.reactionRow}>{reactions[message.id]?.map((reaction) => <Pressable key={reaction.emoji} style={[styles.reactionChip, reaction.reacted_by_me && styles.reactionChipActive]} onPress={() => void reactTo(message.id, reaction.emoji)}><Text style={styles.reactionEmoji}>{reaction.emoji}</Text><Text style={styles.reactionCount}>{reaction.reaction_count}</Text></Pressable>)}</View>}
@@ -1708,13 +1804,13 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
       {profile.role === "student" && <>
         <Text style={[styles.sectionLabel, styles.peopleLabel]}>VERIFIED PSYCHOLOGISTS</Text>
-        {people.filter((person) => person.role === "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}, verified psychologist${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}>{person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.personPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}</View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.school || "Verified GWIZA professional"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+        {people.filter((person) => person.role === "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}, verified psychologist${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}>{person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.personPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}</View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName} translate={false}>{person.display_name}</Text><Text style={styles.smallMuted} translate={false}>{person.school || "Verified GWIZA professional"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
         {!people.some((person) => person.role === "psychologist") && <Text style={styles.emptyHint}>No verified psychologists are listed yet.</Text>}
         <Text style={[styles.sectionLabel, styles.peopleLabel]}>STUDENTS & COMMUNITY</Text>
-        {people.filter((person) => person.role === "student").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>GWIZA student</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+        {people.filter((person) => person.role === "student").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName} translate={false}>{person.display_name}</Text><Text style={styles.smallMuted}>GWIZA student</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       </>}
       {profile.role === "psychologist" && <><Text style={[styles.sectionLabel, styles.peopleLabel]}>STUDENTS WITH REQUESTS</Text>
-        {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>Session request or appointment</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+        {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName} translate={false}>{person.display_name}</Text><Text style={styles.smallMuted}>Session request or appointment</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
       </>}
       <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
     </ScrollView>
@@ -1727,7 +1823,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
           <TextInput style={styles.input} value={groupName} onChangeText={setGroupName} placeholder="A welcoming group name" placeholderTextColor={colors.muted} maxLength={70} />
           <Text style={styles.sectionLabel}>INVITE MEMBERS</Text>
           <ScrollView style={styles.memberList} nestedScrollEnabled>
-            {people.map((person) => <Pressable key={person.id} style={styles.memberOption} onPress={() => setGroupPeople((ids) => ids.includes(person.id) ? ids.filter((id) => id !== person.id) : [...ids, person.id])}><Text style={[styles.memberCheck, groupPeople.includes(person.id) && styles.memberCheckOn]}>{groupPeople.includes(person.id) ? "✓" : ""}</Text><Text style={styles.chatName}>{person.display_name}</Text></Pressable>)}
+            {people.map((person) => <Pressable key={person.id} style={styles.memberOption} onPress={() => setGroupPeople((ids) => ids.includes(person.id) ? ids.filter((id) => id !== person.id) : [...ids, person.id])}><Text style={[styles.memberCheck, groupPeople.includes(person.id) && styles.memberCheckOn]}>{groupPeople.includes(person.id) ? "✓" : ""}</Text><Text style={styles.chatName} translate={false}>{person.display_name}</Text></Pressable>)}
           </ScrollView>
           <View style={styles.modalActions}><Pressable style={styles.softButton} onPress={() => setShowGroup(false)}><Text style={styles.softButtonText}>Cancel</Text></Pressable><Pressable style={styles.primary} onPress={() => void createGroup()} disabled={busy}><Text style={styles.primaryText}>{busy ? "Creating…" : "Create group"}</Text></Pressable></View>
         </View>
@@ -2030,7 +2126,7 @@ function MobileJournal({ backend: client, profile, styles, colors, onError }: { 
       <Text style={styles.wordCount}>{content.trim() ? content.trim().split(/\s+/).length : 0} words · {content.length}/10,000</Text>
     </View>
     <Text style={styles.sectionLabel}>PAST REFLECTIONS</Text>
-    {entries.map((entry) => <Pressable style={styles.entryRow} key={entry.id} onPress={() => { setEditing(entry.id); setTitle(entry.title); setContent(entry.content); }}><View style={styles.chatRowText}><Text style={styles.chatName}>{entry.title}</Text><Text style={styles.smallMuted} numberOfLines={2}>{entry.content}</Text><Text style={styles.entryDate}>{new Date(entry.created_at).toLocaleDateString()}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+    {entries.map((entry) => <Pressable style={styles.entryRow} key={entry.id} onPress={() => { setEditing(entry.id); setTitle(entry.title); setContent(entry.content); }}><View style={styles.chatRowText}><Text style={styles.chatName} translate={false}>{entry.title}</Text><Text style={styles.smallMuted} numberOfLines={2} translate={false}>{entry.content}</Text><Text style={styles.entryDate}>{new Date(entry.created_at).toLocaleDateString()}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
   </ScrollView>;
 }
 
@@ -2089,7 +2185,7 @@ function MobileProfile({ backend: client, profile, session, styles, colors, onSi
   }
   return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
     <Text style={styles.eyebrow}>YOUR ACCOUNT, YOUR CHOICES</Text><Text style={styles.pageTitle}>Profile & settings</Text>
-    <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]}>{name}</Text><Text style={styles.smallMuted}>{roleLabel(profile.role)}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
+    <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]} translate={false}>{name}</Text><Text style={styles.smallMuted}>{roleLabel(profile.role)}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Account security</Text><Text style={styles.smallMuted}>Confirm your current password before changing it.</Text><View style={styles.passwordLabel}><Text style={styles.label}>Current password</Text><Pressable onPress={() => setShowCurrentPassword(!showCurrentPassword)}><Text style={styles.showPassword}>{showCurrentPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={currentPassword} onChangeText={setCurrentPassword} placeholder="Current password" placeholderTextColor={colors.muted} secureTextEntry={!showCurrentPassword} autoComplete="current-password" /><View style={styles.passwordLabel}><Text style={styles.label}>New password</Text><Pressable onPress={() => setShowNewPassword(!showNewPassword)}><Text style={styles.showPassword}>{showNewPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="New password (8+ characters)" placeholderTextColor={colors.muted} secureTextEntry={!showNewPassword} autoComplete="new-password" /><Pressable style={styles.softButton} onPress={() => void savePassword()} disabled={busy}><Text style={styles.softButtonText}>Update password</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Need professional support?</Text><Text style={styles.bodyText}>Reach a verified psychologist through the GWIZA community, or ask a trusted adult to help you find support.</Text></View>
     <Pressable style={styles.signOutButton} onPress={onSignOut}><Text style={styles.signOutText}>Sign out</Text></Pressable>
@@ -2105,6 +2201,8 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   topBar: { height: 56, flexDirection: "row", alignItems: "center", paddingHorizontal: 15, backgroundColor: c.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line, elevation: 2 },
   brandIcon: { width: 31, height: 31, alignItems: "center", justifyContent: "center", borderRadius: 10, overflow: "hidden" }, brandIconImage: { width: 31, height: 31 },
   topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.blue, fontSize: 9 },
+  languageButton: { minHeight: 34, marginRight: 7, borderWidth: 1, borderColor: c.line, borderRadius: 9, paddingHorizontal: 9, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceAlt },
+  languageButtonText: { color: c.blueDark, fontSize: 9, fontWeight: "700" },
   themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
   screen: { position: "relative", flex: 1, backgroundColor: "transparent" },
   backgroundArt: { position: "absolute", zIndex: 0, top: 0, right: 0, bottom: 0, left: 0, overflow: "hidden", opacity: .56 },
