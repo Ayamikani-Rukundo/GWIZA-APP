@@ -685,6 +685,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .admin-heading { margin-bottom: 18px !important; }
 .admin-heading .eyebrow { gap: 6px; }
 .admin-heading h1 { font-size: 26px !important; }
+.admin-heading > .language-toggle { flex: 0 0 auto; margin-top: 6px; }
 .print-button { align-self: flex-start; margin-top: 7px; }
 .admin-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
 .admin-metrics article { display: grid; gap: 7px; padding: 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
@@ -1143,6 +1144,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .psych-request-actions { justify-content: flex-start; }
   .school-roster-row { align-items: flex-start; }
   .admin-role-pill { display: none; }
+  .admin-heading > .language-toggle { display: none; }
 }
 @media print {
   :root { color-scheme: light; --page: white; --surface: white; --ink: #222; --muted: #555; --line: #ddd; }

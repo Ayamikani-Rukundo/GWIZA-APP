@@ -89,9 +89,9 @@ function LanguageButton({ styles }: { styles: ReturnType<typeof makeStyles> }) {
       style={styles.languageButton}
       onPress={toggleLanguage}
       accessibilityRole="button"
-      accessibilityLabel={language === "en" ? "Switch language" : "Hindura ururimi"}
+      accessibilityLabel={language === "en" ? "Translate" : "Hindura ururimi"}
     >
-      <Text style={styles.languageButtonText}>{language === "en" ? "Kinyarwanda" : "English"}</Text>
+      <Text style={styles.languageButtonText}>{language === "en" ? "Translate" : "Hindura ururimi"}</Text>
     </Pressable>
   );
 }

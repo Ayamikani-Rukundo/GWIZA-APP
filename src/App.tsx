@@ -62,10 +62,12 @@ type ConfirmationRequest = {
 };
 
 function LanguageToggle({ language, onToggle }: { language: Language; onToggle: () => void }) {
+  const label = language === "en" ? "Translate" : "Hindura ururimi";
+  const targetLabel = language === "en" ? "Translate to Kinyarwanda" : "Hindura mu Cyongereza";
   return (
-    <button type="button" className="language-toggle" onClick={onToggle} title="Switch language" aria-label="Switch language">
+    <button type="button" className="language-toggle" onClick={onToggle} title={targetLabel} aria-label={targetLabel}>
       <Languages size={14} />
-      {language === "en" ? "Kinyarwanda" : "English"}
+      {label}
     </button>
   );
 }
@@ -703,7 +705,7 @@ function Workspace({
           <button className="sidebar-home" onClick={() => { setView(homeView); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home">
             <img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span>
           </button>
-          <LanguageToggle language={language} onToggle={onToggleLanguage} />
+          {(profile.role !== "admin" || view === "chats") && <LanguageToggle language={language} onToggle={onToggleLanguage} />}
           <button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button>
         </div>
         <div className="sidebar-community"><span className="community-dot" /> GWIZA COMMUNITY</div>
@@ -739,7 +741,7 @@ function Workspace({
           <div className="topbar-actions">
             <span className="topbar-date"><CalendarDays size={14} />{new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" }).format(new Date())}</span>
             <button className="topbar-icon" onClick={onToggleTheme} aria-label={`Switch to ${dark ? "light" : "dark"} theme`}>{dark ? <Sun size={16} /> : <Moon size={16} />}</button>
-            <LanguageToggle language={language} onToggle={onToggleLanguage} />
+            {profile.role !== "admin" && <LanguageToggle language={language} onToggle={onToggleLanguage} />}
             <button className="topbar-icon" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open profile and settings"><Settings size={16} /></button>
             <button className="topbar-profile" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open your profile settings">
               <span className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</span>
@@ -754,7 +756,7 @@ function Workspace({
         {view === "checkin" && profile.role === "student" && <CheckIn profile={profile} />}
         {view === "journal" && profile.role === "student" && <Journal profile={profile} />}
         {view === "settings" && <SettingsPage profile={profile} session={session} />}
-        {view === "admin" && profile.role === "admin" && <AdminPortal />}
+        {view === "admin" && profile.role === "admin" && <AdminPortal language={language} onToggleLanguage={onToggleLanguage} />}
         {view === "school" && profile.role === "school" && <SchoolPortal profile={profile} onNotice={onNotice} />}
         {view === "psychologist" && profile.role === "psychologist" && <PsychologistPortal profile={profile} onNotice={onNotice} onOpenStudent={openPerson} />}
         {view === "appointments" && profile.role === "student" && <AppointmentsPortal profile={profile} onNotice={onNotice} />}
@@ -2338,7 +2340,7 @@ function SettingsPage({ profile, session }: { profile: Profile; session: Session
   );
 }
 
-function AdminPortal() {
+function AdminPortal({ language, onToggleLanguage }: { language: Language; onToggleLanguage: () => void }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [schools, setSchools] = useState<{ id: string; name: string; nesa_code: string | null; registered_user_id: string | null; pending_user_id: string | null; pending_email: string | null }[]>([]);
   const [systemMetrics, setSystemMetrics] = useState<SchoolMetrics>({});
@@ -2516,6 +2518,7 @@ function AdminPortal() {
     <section className="content-page admin-page">
       <div className="page-heading admin-heading">
         <div><span className="eyebrow"><ShieldCheck size={13} /> ADMINISTRATOR WORKSPACE</span><h1>System overview<span className="heading-period">.</span></h1><p>Manage schools, accounts, and care activity.</p></div>
+        <LanguageToggle language={language} onToggle={onToggleLanguage} />
       </div>
       {message && <div className="form-message success" role="status">{message}</div>}
       <nav className="admin-tabs" aria-label="Administrator sections">
