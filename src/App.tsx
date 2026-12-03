@@ -1349,7 +1349,7 @@ function Messages({
   const [actionConversationId, setActionConversationId] = useState("");
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [deletingConversationId, setDeletingConversationId] = useState("");
-  const [conversationListWidth, setConversationListWidth] = useState(220);
+  const [conversationListWidth, setConversationListWidth] = useState(250);
   const [isResizingList, setIsResizingList] = useState(false);
   const messagesLayoutRef = useRef<HTMLDivElement>(null);
   const visible = useMemo(() => conversations.filter((item) => (item.title ?? item.kind).toLowerCase().includes(search.toLowerCase())), [conversations, search]);
