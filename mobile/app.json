@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "rw.gwiza.app",
-      "versionCode": 10,
+      "versionCode": 11,
       "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
