@@ -20,6 +20,22 @@ For local web development, run `npm install`, then `npm run dev`. The Vite serve
 
 The server-provisioning migration authorizes server-created accounts using a protected Supabase `app_metadata.gwiza_server_provisioned` marker rather than a request JWT role claim. Apply it before redeploying the API; the server routes and administrator bootstrap script set this marker when creating accounts.
 
+### If school registration still fails
+
+The API returns a reference ID for a Supabase auth-trigger failure; match it to the Vercel function log entry. The API no longer assumes that migration 003 is missing. In Supabase SQL Editor, check which trigger is attached to `auth.users` and whether its function contains the expected marker:
+
+```sql
+select
+  t.tgname,
+  pg_get_triggerdef(t.oid) as trigger_definition,
+  position('gwiza_server_provisioned' in pg_get_functiondef(t.tgfoid)) > 0 as has_server_marker
+from pg_trigger t
+where t.tgrelid = 'auth.users'::regclass
+  and not t.tgisinternal;
+```
+
+If `has_server_marker` is false for `on_auth_user_created_gwiza`, migration 003's function replacement is not active. If it is true, do not rerun that migration blindly: check the Supabase Auth/Postgres logs at the request time for the trigger's actual database exception.
+
 ## Care, privacy, and integrations
 
 Students complete one daily pause that combines a five-choice mood check-in with ten short structured reflection prompts, instead of separate daily forms. Prompts are original and non-diagnostic; they are **not a Harvard assessment and have not been clinically validated**. Individual reflection answers remain private to the student; schools receive aggregate mood data only, with small groups and categories suppressed. GWIZA is a peer-support tool, not diagnosis, therapy, or emergency care.

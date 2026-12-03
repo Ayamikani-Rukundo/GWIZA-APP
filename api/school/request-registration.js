@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServiceClient, sendJson } from "../../server/supabase.js";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -41,11 +42,26 @@ export default async function handler(request, response) {
     if (error) {
       if (/already|registered/i.test(error.message)) return sendJson(response, 409, { error: "An account with this email already exists." });
       if (/request awaiting review|already has an account/i.test(error.message)) return sendJson(response, 409, { error: "This school already has a request or account. Contact Joseph if you need help." });
-      console.error("Could not create a pending school account.", { code: error.code, message: error.message });
       if (/database error creating new user/i.test(error.message)) {
-        return sendJson(response, 500, { error: "Supabase's auth trigger rejected the school request. Apply migration 202612030003_server_provisioning_marker.sql, then retry." });
+        const reference = randomUUID();
+        console.error("Supabase rejected a pending school account in its auth database trigger.", {
+          reference,
+          name: error.name,
+          status: error.status,
+          code: error.code,
+        });
+        return sendJson(response, 500, {
+          error: "Supabase rejected this request in its auth database trigger. Do not rerun migrations based on this message alone; check the trigger and server logs.",
+          reference,
+        });
       }
-      return sendJson(response, 400, { error: `Supabase could not create the school request: ${error.message}` });
+      console.error("Could not create a pending school account.", {
+        name: error.name,
+        status: error.status,
+        code: error.code,
+        message: error.message.replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[redacted-email]"),
+      });
+      return sendJson(response, 400, { error: "Supabase could not create the school request. Check the server logs for details." });
     }
     if (!data.user) return sendJson(response, 500, { error: "Supabase did not return the school request account." });
     return sendJson(response, 202, { ok: true, schoolName: school.name });

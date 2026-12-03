@@ -450,8 +450,11 @@ async function mobilePublicApiPost(path: string, body: Record<string, unknown>) 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const result = await response.json().catch(() => null) as { error?: string; schoolName?: string } | null;
-  if (!response.ok) throw new Error(result?.error ?? "The request could not be completed.");
+  const result = await response.json().catch(() => null) as { error?: string; schoolName?: string; reference?: string } | null;
+  if (!response.ok) {
+    const reference = result?.reference ? ` Reference: ${result.reference}.` : "";
+    throw new Error(`${result?.error ?? "The request could not be completed."}${reference}`);
+  }
   return result;
 }
 
