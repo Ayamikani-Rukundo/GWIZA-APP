@@ -1,7 +1,7 @@
 import "react-native-url-polyfill/auto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View, type ScrollViewInstance,
 } from "react-native";
 import Constants from "expo-constants";
@@ -11,8 +11,9 @@ import { StatusBar as ExpoStatusBar } from "expo-status-bar";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-type Role = "student" | "teacher" | "parent" | "other" | "psychologist";
-type Profile = { id: string; display_name: string; role: Role | "admin"; school: string | null; avatar_url: string | null };
+type Role = "student" | "school" | "psychologist" | "admin";
+type SchoolOption = { id: string; name: string; nesa_code: string | null; is_registered: boolean };
+type Profile = { id: string; display_name: string; role: Role; school: string | null; school_id?: string | null; avatar_url: string | null };
 type Chat = { id: string; title: string | null; kind: "direct" | "group" | "anonymous"; created_at: string; created_by?: string | null };
 type Message = {
   id: string;
@@ -26,7 +27,7 @@ type Message = {
 };
 type Reaction = { message_id: string; emoji: string; reaction_count: number; reacted_by_me: boolean };
 type Delivery = { message_id: string; recipient_count: number; read_count: number };
-type Screen = "home" | "messages" | "checkin" | "journal" | "profile";
+type Screen = "home" | "messages" | "checkin" | "reflection" | "journal" | "appointments" | "school" | "care" | "admin" | "profile";
 type Mood = { score: number; face: string; label: string };
 
 const config = Constants.expoConfig?.extra as { supabaseUrl?: string; supabaseAnonKey?: string; apiBaseUrl?: string } | undefined;
@@ -43,11 +44,7 @@ const moods: Mood[] = [
   { score: 3, face: "😐", label: "In-between" }, { score: 4, face: "🙂", label: "Pretty good" },
   { score: 5, face: "😊", label: "Good" },
 ];
-const roleOptions: { value: Role; label: string }[] = [
-  { value: "student", label: "Student" }, { value: "teacher", label: "Teacher" },
-  { value: "parent", label: "Parent / guardian" }, { value: "other", label: "Other" },
-  { value: "psychologist", label: "Psychologist (code required)" },
-];
+const roleLabel = (role: Role) => role === "school" ? "School" : role === "psychologist" ? "Verified psychologist" : role === "admin" ? "GWIZA administrator" : "Student";
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -98,7 +95,7 @@ export default function App() {
   useEffect(() => {
     if (!backend || !session) { setProfile(null); return; }
     let active = true;
-    void backend.from("profiles").select("id,display_name,role,school,avatar_url").eq("id", session.user.id).single()
+    void backend.from("profiles").select("id,display_name,role,school,school_id,avatar_url").eq("id", session.user.id).single()
       .then(({ data, error: profileError }) => {
         if (!active) return;
         if (profileError) setError(profileError.message);
@@ -120,6 +117,13 @@ export default function App() {
       void backend.removeChannel(channel);
     };
   }, [session]);
+
+  useEffect(() => {
+    if (profile?.role === "school") setScreen("school");
+    else if (profile?.role === "psychologist") setScreen("care");
+    else if (profile?.role === "admin") setScreen("admin");
+    else if (profile) setScreen("home");
+  }, [profile?.id, profile?.role]);
 
   useEffect(() => {
     if (!backend || !profile) { setOnlineIds(new Set()); return; }
@@ -163,7 +167,7 @@ export default function App() {
         {authLoading || (session && !profile) ? (
           <View style={styles.center}><ActivityIndicator color={colors.green} /><Text style={styles.smallMuted}>Getting your space ready…</Text></View>
         ) : !session || !profile ? (
-          <AuthScreen colors={colors} styles={styles} error={error} onError={setError} onSignedIn={setSession} />
+          <AuthScreen styles={styles} error={error} onError={setError} onSignedIn={setSession} />
         ) : (
           <>
             {!chatOpen && <View style={styles.topBar}>
@@ -179,20 +183,31 @@ export default function App() {
                 {screen === "home" && <MobileHomeDashboard backend={backend!} profile={profile} styles={styles} onlineIds={onlineIds} onNavigate={setScreen} onOpenProfessional={(person) => { setPendingProfessionalId(person.id); setScreen("messages"); }} />}
                 {screen === "messages" && <MobileMessages backend={backend!} profile={profile} styles={styles} colors={colors} homeVersion={homeVersion} onlineIds={onlineIds} pendingProfessionalId={pendingProfessionalId} onContactHandled={setPendingProfessionalId} onChatOpenChange={setChatOpen} onError={setError} />}
                 {screen === "checkin" && <MobileCheckin backend={backend!} profile={profile} styles={styles} colors={colors} />}
+                {screen === "reflection" && profile.role === "student" && <MobileReflection backend={backend!} profile={profile} styles={styles} onError={setError} />}
                 {screen === "journal" && <MobileJournal backend={backend!} profile={profile} styles={styles} colors={colors} onError={setError} />}
+                {screen === "appointments" && profile.role === "student" && <MobileAppointments backend={backend!} profile={profile} styles={styles} onError={setError} />}
+                {screen === "school" && profile.role === "school" && <MobileSchoolDashboard backend={backend!} profile={profile} styles={styles} onError={setError} />}
+                {screen === "care" && profile.role === "psychologist" && <MobilePsychologistDashboard backend={backend!} profile={profile} styles={styles} onError={setError} onOpenChat={(id) => { setPendingProfessionalId(id); setScreen("messages"); }} />}
+                {screen === "admin" && profile.role === "admin" && <MobileAdminDashboard backend={backend!} styles={styles} onError={setError} />}
                 {screen === "profile" && <MobileProfile backend={backend!} profile={profile} session={session} styles={styles} colors={colors} onSignOut={() => void backend!.auth.signOut()} onError={setError} />}
               </Animated.View>
             </View>
             {!chatOpen && <View style={styles.bottomBar}>
-              {([
-                ["home", "⌂", "Home"], ["messages", "◌", "Chats"], ["checkin", "♡", "Check-in"],
-                ["journal", "▤", "Journal"], ["profile", "◉", "You"],
-              ] as const).map(([key, glyph, label]) => (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.bottomTabs}>
+              {(profile.role === "school"
+                ? ([["school", "▦", "School"], ["messages", "◌", "Chat"], ["profile", "◉", "You"]] as const)
+                : profile.role === "psychologist"
+                  ? ([["care", "▦", "Care"], ["messages", "◌", "Chats"], ["profile", "◉", "You"]] as const)
+                  : profile.role === "admin"
+                    ? ([["admin", "▦", "Admin"], ["messages", "◌", "Chats"], ["profile", "◉", "You"]] as const)
+                    : ([["home", "⌂", "Home"], ["messages", "◌", "Chats"], ["appointments", "▦", "Sessions"], ["checkin", "♡", "Check-in"], ["reflection", "✦", "Reflect"], ["journal", "▤", "Journal"], ["profile", "◉", "You"]] as const)
+              ).map(([key, glyph, label]) => (
                 <Pressable key={key} style={styles.tab} onPress={() => { setChatOpen(false); setScreen(key); }}>
                   <Text style={[styles.tabGlyph, screen === key && styles.tabActive]}>{glyph}</Text>
                   <Text style={[styles.tabLabel, screen === key && styles.tabActive]}>{label}</Text>
                 </Pressable>
               ))}
+              </ScrollView>
             </View>}
           </>
         )}
@@ -201,25 +216,37 @@ export default function App() {
   );
 }
 
-function AuthScreen({ colors, styles, error, onError, onSignedIn }: {
-  colors: Palette; styles: ReturnType<typeof makeStyles>; error: string;
+function AuthScreen({ styles, error, onError, onSignedIn }: {
+  styles: ReturnType<typeof makeStyles>; error: string;
   onError: (message: string) => void; onSignedIn: (session: Session | null) => void;
 }) {
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "confirm">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [school, setSchool] = useState("");
-  const [role, setRole] = useState<Role>("student");
-  const [invitation, setInvitation] = useState("");
+  const [schoolId, setSchoolId] = useState("");
+  const [schoolSearch, setSchoolSearch] = useState("");
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [confirmationCode, setConfirmationCode] = useState("");
+  const [audience, setAudience] = useState<"student" | "school" | "professional">("student");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const selectedSchool = schools.find((school) => school.id === schoolId);
+
+  useEffect(() => {
+    if (!backend || mode !== "signup") return;
+    let active = true;
+    void backend.rpc("list_public_gwiza_schools").then(({ data, error: schoolError }) => {
+      if (!active) return;
+      if (schoolError?.code === "PGRST202") onError("The participating school list is unavailable. The school workflow migration may not be applied yet; ask the administrator to apply the latest migration, then reload.");
+      else if (schoolError) onError(`Participating schools could not be loaded: ${schoolError.message}`);
+      else setSchools((data ?? []) as SchoolOption[]);
+    });
+    return () => { active = false; };
+  }, [mode, onError]);
+
   async function submit() {
     if (!backend) { onError("Add Supabase project URL and public anon key to the root .env.local before building."); return; }
-    if (mode === "signup" && (role === "student" || role === "teacher") && !school.trim()) {
-      onError("Add your school to create a student or teacher account.");
-      return;
-    }
     onError("");
     setBusy(true);
     try {
@@ -227,31 +254,24 @@ function AuthScreen({ colors, styles, error, onError, onSignedIn }: {
         const { data, error: signInError } = await backend.auth.signInWithPassword({ email: email.trim(), password });
         if (signInError) throw signInError;
         onSignedIn(data.session);
+      } else if (mode === "confirm") {
+        const { data, error: verifyError } = await backend.auth.verifyOtp({ email: email.trim(), token: confirmationCode.trim(), type: "signup" });
+        if (verifyError) throw verifyError;
+        onSignedIn(data.session);
       } else {
-        if (role === "psychologist") {
-          if (!invitation.trim()) throw new Error("Enter the invitation code provided by the GWIZA administrator.");
-          const apiBaseUrl = config?.apiBaseUrl?.replace(/\/+$/, "");
-          if (!apiBaseUrl) throw new Error("Psychologist registration is not configured in this app version.");
-          const response = await fetch(`${apiBaseUrl}/api/psychologist-signup`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: email.trim(), password, displayName: name.trim(), school: school.trim(), inviteCode: invitation.trim() }),
-          });
-          const result = await response.json().catch(() => null) as { error?: string } | null;
-          if (!response.ok) throw new Error(result?.error ?? "Psychologist registration is temporarily unavailable.");
-          const { data, error: signInError } = await backend.auth.signInWithPassword({ email: email.trim(), password });
-          if (signInError) throw new Error(`Your account is verified, but automatic sign-in failed. Please sign in: ${signInError.message}`);
-          if (!data.session) throw new Error("Your account is verified, but automatic sign-in did not start. Please sign in.");
-          onSignedIn(data.session);
-          return;
-        }
+        if (schoolId === "other") throw new Error("GWIZA is currently onboarding the participating schools listed here. Contact the GWIZA team to request another school.");
+        if (!selectedSchool) throw new Error("Choose a participating school from the list.");
+        if (selectedSchool.is_registered) throw new Error("This school already has a GWIZA account. Sign in with that email or contact the GWIZA administrator.");
         const { data, error: signUpError } = await backend.auth.signUp({
           email: email.trim(), password,
-          options: { data: { display_name: name.trim(), school: school.trim() || null, role } },
+          options: { data: { display_name: name.trim(), school_id: schoolId, role: "school" } },
         });
         if (signUpError) throw signUpError;
         if (data.session) onSignedIn(data.session);
-        else Alert.alert("Check your email", "Confirm your account, then sign in to GWIZA.");
+        else {
+          setMode("confirm");
+          onError("A one-time confirmation code was sent to the school email. Enter it here to activate the account.");
+        }
       }
     } catch (reason) { onError(reason instanceof Error ? reason.message : "Unable to sign in. Please try again."); }
     finally { setBusy(false); }
@@ -260,32 +280,43 @@ function AuthScreen({ colors, styles, error, onError, onSignedIn }: {
     <KeyboardAvoidingView style={styles.authWrap} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
         <View style={styles.authLogo}><Image source={require("./assets/gwiza-logo.png")} style={styles.authLogoImage} resizeMode="contain" /></View>
-        <Text style={styles.authEyebrow}>GWIZA APP · PEER SUPPORT</Text>
-        <Text style={styles.authTitle}>You don't have to{"\n"}<Text style={styles.greenText}>carry it alone.</Text></Text>
-        <Text style={styles.authIntro}>A private, thoughtful place to check in, write things out, and connect.</Text>
+        <Text style={styles.authEyebrow}>GWIZA APP · SCHOOL WELLBEING</Text>
+        <Text style={styles.authTitle}>A calmer space{"\n"}<Text style={styles.greenText}>to connect.</Text></Text>
+        <Text style={styles.authIntro}>Private student support, coordinated with participating schools and verified psychologists.</Text>
         <View style={styles.authCard}>
-          <View style={styles.authTabs}>
-            <Pressable style={[styles.authTab, mode === "signin" && styles.authTabActive]} onPress={() => setMode("signin")}><Text style={styles.authTabText}>Sign in</Text></Pressable>
-            <Pressable style={[styles.authTab, mode === "signup" && styles.authTabActive]} onPress={() => setMode("signup")}><Text style={styles.authTabText}>Create account</Text></Pressable>
-          </View>
+          <Text style={styles.sectionTitle}>{mode === "confirm" ? "Confirm school email" : mode === "signup" ? "Register a participating school" : "Welcome back"}</Text>
+          {mode !== "confirm" ? <View style={styles.authTabs}>
+            <Pressable style={[styles.authTab, mode === "signin" && styles.authTabActive]} onPress={() => { setMode("signin"); onError(""); }}><Text style={styles.authTabText}>Sign in</Text></Pressable>
+            <Pressable style={[styles.authTab, mode === "signup" && styles.authTabActive]} onPress={() => { setMode("signup"); onError(""); }}><Text style={styles.authTabText}>Register school</Text></Pressable>
+          </View> : <Pressable onPress={() => { setMode("signin"); onError(""); }}><Text style={styles.linkText}>Back to sign in</Text></Pressable>}
+          {mode === "signin" && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roleRow}>
+            {([["student", "Student"], ["school", "School"], ["professional", "Psychologist / Admin"]] as const).map(([key, label]) => <Pressable key={key} style={[styles.roleChip, audience === key && styles.roleSelected]} onPress={() => setAudience(key)}><Text style={[styles.roleText, audience === key && styles.roleTextActive]}>{label}</Text></Pressable>)}
+          </ScrollView>}
           {mode === "signup" && <>
-            <Field label="Your name" value={name} onChangeText={setName} placeholder="What should we call you?" styles={styles} />
-            <Text style={styles.label}>I am a</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roleRow}>
-              {roleOptions.map((option) => <Pressable key={option.value} style={[styles.roleChip, role === option.value && styles.roleSelected]} onPress={() => setRole(option.value)}><Text style={[styles.roleText, role === option.value && styles.roleTextActive]}>{option.label}</Text></Pressable>)}
-            </ScrollView>
-            {(role === "student" || role === "teacher") && <Field label="School" value={school} onChangeText={setSchool} placeholder="Your school" styles={styles} />}
-            {role === "psychologist" && <Field label="Psychologist invitation code" value={invitation} onChangeText={setInvitation} placeholder="Single-use code" styles={styles} />}
+            <Field label="School account manager's name" value={name} onChangeText={setName} placeholder="Your full name" styles={styles} />
+            <Field label="Search participating schools" value={schoolSearch} onChangeText={setSchoolSearch} placeholder="Search school name" styles={styles} />
+            <Text style={styles.label}>Choose your school</Text>
+            <View style={styles.schoolPicker}>
+              {schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase())).map((school) => <Pressable key={school.id} style={[styles.schoolChoice, schoolId === school.id && styles.roleSelected]} onPress={() => setSchoolId(school.id)}>
+                <Text style={[styles.roleText, schoolId === school.id && styles.roleTextActive]}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}{school.is_registered ? " · Registered" : ""}</Text>
+              </Pressable>)}
+              <Pressable style={[styles.schoolChoice, schoolId === "other" && styles.roleSelected]} onPress={() => setSchoolId("other")}><Text style={styles.roleText}>Other / not listed</Text></Pressable>
+            </View>
+            {schoolId === "other" && <Text style={styles.errorText}>GWIZA is currently onboarding the listed schools. Contact the GWIZA team to request another school.</Text>}
+            {selectedSchool?.is_registered && <Text style={styles.errorText}>This school already has an account. Sign in or contact the GWIZA administrator.</Text>}
           </>}
           <Field label="Email address" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" styles={styles} />
-          <View style={styles.passwordLabel}><Text style={styles.label}>Password</Text><Pressable onPress={() => setShowPassword(!showPassword)}><Text style={styles.showPassword}>{showPassword ? "Hide" : "Show"}</Text></Pressable></View>
-          <Field label="" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry={!showPassword} styles={styles} />
+          {mode === "confirm" ? <Field label="One-time confirmation code" value={confirmationCode} onChangeText={setConfirmationCode} placeholder="Code from your school email" keyboardType="number-pad" autoCapitalize="none" styles={styles} /> : <>
+            <View style={styles.passwordLabel}><Text style={styles.label}>Password</Text><Pressable onPress={() => setShowPassword(!showPassword)}><Text style={styles.showPassword}>{showPassword ? "Hide" : "Show"}</Text></Pressable></View>
+            <Field label="" value={password} onChangeText={setPassword} placeholder="At least 8 characters" secureTextEntry={!showPassword} styles={styles} />
+          </>}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <Pressable style={[styles.primary, busy && styles.disabled]} onPress={() => void submit()} disabled={busy}>
-            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{mode === "signin" ? "Sign in to your space" : "Create my account"}   →</Text>}
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{mode === "signin" ? "Sign in to your space" : mode === "confirm" ? "Confirm school email" : "Register my school"}   →</Text>}
           </Pressable>
+          {mode === "signin" && <Text style={styles.smallMuted}>{audience === "student" ? "Student accounts are created by participating schools." : audience === "school" ? "Schools register once using a participating school email." : "Joseph creates psychologist and administrator accounts."}</Text>}
         </View>
-        <Text style={styles.safetyText}>Peer support, not professional or emergency care. If you feel unsafe, contact a trusted adult or local emergency services.</Text>
+        <Text style={styles.safetyText}>GWIZA supports wellbeing but does not diagnose or replace professional or emergency care.</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -335,6 +366,623 @@ function mobileCheckinStreak(entries: { created_at: string }[]) {
     cursor.setDate(cursor.getDate() - 1);
   }
   return streak;
+}
+
+type MobileSlot = { id: string; psychologist_id: string; starts_at: string; ends_at: string; is_open: boolean };
+type MobileAppointment = {
+  id: string; slot_id: string; student_id: string; psychologist_id: string;
+  status: "requested" | "confirmed" | "declined" | "cancelled" | "completed";
+  student_message: string | null; meeting_url: string | null; conversation_id: string | null; created_at: string;
+};
+type MobilePayment = { id: string; period_start: string; amount: number; currency: string; status: string };
+
+function mobileDateLabel(value: string) {
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+
+async function mobileApiPost(client: SupabaseClient, path: string, body: Record<string, unknown>) {
+  const { data, error } = await client.auth.getSession();
+  if (error) throw error;
+  if (!data.session?.access_token) throw new Error("Sign in again before continuing.");
+  const baseUrl = config?.apiBaseUrl?.replace(/\/+$/, "");
+  if (!baseUrl) throw new Error("The secure GWIZA server API is not configured in this app version.");
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => null) as { error?: string } | null;
+  if (!response.ok) throw new Error(result?.error ?? "The request could not be completed.");
+  return result;
+}
+
+function MobileSchoolDashboard({ backend: client, profile, styles, onError }: {
+  backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; onError: (message: string) => void;
+}) {
+  const [students, setStudents] = useState<Profile[]>([]);
+  const [metrics, setMetrics] = useState<Record<string, number>>({});
+  const [moods, setMoods] = useState<{ score: number; response_count: number | null }[]>([]);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [selectedDelete, setSelectedDelete] = useState<Profile | null>(null);
+
+  const load = useCallback(async () => {
+    if (!profile.school_id) return;
+    const [studentResult, metricsResult, moodResult] = await Promise.all([
+      client.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").eq("school_id", profile.school_id).eq("role", "student").order("display_name"),
+      client.rpc("school_dashboard_metrics", { days_back: 30 }),
+      client.rpc("school_mood_distribution", { days_back: 30 }),
+    ]);
+    if (studentResult.error) onError(`Student roster could not be loaded: ${studentResult.error.message}`);
+    else setStudents((studentResult.data ?? []) as Profile[]);
+    if (metricsResult.error) onError(`School analytics could not be loaded: ${metricsResult.error.message}`);
+    else setMetrics(Object.fromEntries((metricsResult.data ?? []).map((item: { metric: string; value: number }) => [item.metric, Number(item.value)])));
+    if (moodResult.error) onError(`Anonymous mood summary could not be loaded: ${moodResult.error.message}`);
+    else setMoods((moodResult.data ?? []) as typeof moods);
+  }, [client, onError, profile.school_id]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const channel = client.channel(`mobile-school-dashboard-${profile.school_id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter: `school_id=eq.${profile.school_id}` }, () => { if (active) void load(); })
+      .subscribe();
+    const fallback = setInterval(() => { if (active) void load(); }, 30000);
+    return () => { active = false; clearInterval(fallback); void client.removeChannel(channel); };
+  }, [client, load, profile.school_id]);
+
+  async function createStudent() {
+    setBusy(true);
+    try {
+      await mobileApiPost(client, "/api/school/create-student", { displayName: name.trim(), email: email.trim(), password });
+      setName(""); setEmail(""); setPassword("");
+      Alert.alert("Student account created", "Give the login email and temporary password to the student privately.");
+      await load();
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "The student account could not be created."); }
+    finally { setBusy(false); }
+  }
+  async function deleteStudent() {
+    if (!selectedDelete) return;
+    setBusy(true);
+    try {
+      await mobileApiPost(client, "/api/school/delete-student", { userId: selectedDelete.id });
+      setSelectedDelete(null);
+      await load();
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "The student account could not be deleted."); }
+    finally { setBusy(false); }
+  }
+
+  const moodNames = ["Heavy", "Low", "In-between", "Good", "Great"];
+  const moodColors = ["#e36e83", "#ed9e63", "#a478dd", "#39a8ce", "#38ae7e"];
+  const highestCount = Math.max(...moods.map((item) => item.response_count ?? 0), 1);
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>PARTICIPATING SCHOOL</Text><Text style={styles.pageTitle}>{profile.school ?? "School overview"}</Text>
+    <Text style={styles.bodyText}>Manage student access and follow privacy-protected wellbeing trends.</Text>
+    <View style={styles.homeStats}>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>STUDENTS</Text><Text style={styles.homeStatValue}>{students.length}</Text></View>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>CHECK-INS</Text><Text style={styles.homeStatValue}>{metrics.checkins ?? 0}</Text><Text style={styles.homeStatCaption}>Past 30 days</Text></View>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>CARE REQUESTS</Text><Text style={styles.homeStatValue}>{metrics.appointments ?? 0}</Text></View>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>REFLECTIONS</Text><Text style={styles.homeStatValue}>{metrics.reflections ?? 0}</Text><Text style={styles.homeStatCaption}>Past 30 days</Text></View>
+    </View>
+    <View style={styles.card}>
+      <Text style={styles.sectionLabel}>ANONYMOUS · LAST 30 DAYS</Text><Text style={styles.sectionTitle}>Mood check-ins</Text>
+      <Text style={styles.smallMuted}>Category totals under five are hidden to protect student privacy. This is not a diagnosis.</Text>
+      {moods.map((item, index) => <View key={item.score} style={styles.mobileBarRow}>
+        <Text style={styles.mobileBarLabel}>{moodNames[index]}</Text><View style={styles.mobileBarTrack}><View style={[styles.mobileBarFill, { width: `${(item.response_count ?? 0) / highestCount * 100}%`, backgroundColor: moodColors[index] }]} /></View><Text style={styles.mobileBarValue}>{item.response_count ?? "—"}</Text>
+      </View>)}
+      <Text style={styles.smallMuted}>No individual check-ins, notes, or student answers are shown.</Text>
+    </View>
+    <View style={styles.card}>
+      <Text style={styles.sectionLabel}>ACCOUNT MANAGEMENT</Text><Text style={styles.sectionTitle}>Add a student</Text>
+      <Field label="Student full name" value={name} onChangeText={setName} styles={styles} />
+      <Field label="Student email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" styles={styles} />
+      <Field label="Temporary password · 8 characters minimum" value={password} onChangeText={setPassword} secureTextEntry styles={styles} />
+      <Pressable style={[styles.primary, busy && styles.disabled]} disabled={busy || !name.trim() || !email.trim() || password.length < 8} onPress={() => void createStudent()}><Text style={styles.primaryText}>{busy ? "Creating…" : "Create student account"}</Text></Pressable>
+    </View>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Student accounts · {students.length}</Text>
+      {students.map((student) => <View style={styles.memberRow} key={student.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{student.display_name}</Text><Text style={styles.smallMuted}>{student.school}</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => setSelectedDelete(student)}><Text style={styles.dangerButtonText}>Delete</Text></Pressable></View>)}
+      {!students.length && <Text style={styles.emptyHint}>No students are registered yet.</Text>}
+    </View>
+    <MobileSchoolCircleManager backend={client} profile={profile} students={students} styles={styles} onError={onError} />
+    <MobileConfirmDialog visible={Boolean(selectedDelete)} title="Permanently delete student?" message={`${selectedDelete?.display_name ?? "This student"}'s account and associated chats, journal entries and check-ins will be deleted.`} confirmLabel={busy ? "Deleting…" : "Delete permanently"} styles={styles} onCancel={() => setSelectedDelete(null)} onConfirm={() => void deleteStudent()} />
+  </ScrollView>;
+}
+
+function MobileSchoolCircleManager({ backend: client, profile, students, styles, onError }: {
+  backend: SupabaseClient; profile: Profile; students: Profile[]; styles: ReturnType<typeof makeStyles>;
+  onError: (message: string) => void;
+}) {
+  const [circle, setCircle] = useState<Chat | null>(null);
+  const [members, setMembers] = useState<{ user_id: string; display_name: string | null }[]>([]);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!profile.school_id) return;
+    const { data: circleData, error: circleError } = await client.from("conversations")
+      .select("id,title,kind,created_at,created_by")
+      .eq("school_id", profile.school_id).eq("kind", "anonymous").maybeSingle();
+    if (circleError) { onError(`School chat could not be loaded: ${circleError.message}`); return; }
+    if (!circleData) { setCircle(null); setMembers([]); return; }
+    const activeCircle = circleData as Chat;
+    setCircle(activeCircle);
+    setTitle(activeCircle.title ?? "Anonymous student space");
+    const { data: memberData, error: memberError } = await client.from("conversation_members")
+      .select("user_id,display_name").eq("conversation_id", activeCircle.id).order("joined_at");
+    if (memberError) onError(`School chat members could not be loaded: ${memberError.message}`);
+    else setMembers((memberData ?? []) as typeof members);
+  }, [client, onError, profile.school_id]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function saveTitle() {
+    if (!circle || !title.trim()) { onError("Enter a name for the anonymous school chat."); return; }
+    setBusy(true);
+    const { error } = await client.from("conversations").update({ title: title.trim() }).eq("id", circle.id);
+    if (error) onError(`School chat name could not be updated: ${error.message}`);
+    else { Alert.alert("Chat name updated"); await load(); }
+    setBusy(false);
+  }
+  async function addStudent(student: Profile) {
+    if (!circle) return;
+    setBusy(true);
+    const alias = `Student ${Math.floor(1000 + Math.random() * 9000)}`;
+    const { error } = await client.from("conversation_members").insert({
+      conversation_id: circle.id, user_id: student.id, display_name: alias,
+    });
+    if (error) onError(`Student could not be added to the anonymous chat: ${error.message}`);
+    else await load();
+    setBusy(false);
+  }
+  async function removeStudent(member: { user_id: string; display_name: string | null }) {
+    if (!circle) return;
+    const { error } = await client.from("conversation_members").delete()
+      .eq("conversation_id", circle.id).eq("user_id", member.user_id);
+    if (error) onError(`Student could not be removed from the anonymous chat: ${error.message}`);
+    else await load();
+  }
+  async function clearMessages() {
+    if (!circle) return;
+    setBusy(true);
+    const { error } = await client.from("messages").delete().eq("conversation_id", circle.id);
+    if (error) onError(`School chat messages could not be cleared: ${error.message}`);
+    else Alert.alert("Messages cleared", "The anonymous circle remains open for students.");
+    setBusy(false);
+  }
+
+  const studentMembers = members.filter((member) => students.some((student) => student.id === member.user_id));
+  const notJoined = students.filter((student) => !members.some((member) => member.user_id === student.id));
+  return <View style={styles.card}>
+    <Text style={styles.sectionLabel}>ANONYMOUS STUDENT SPACE</Text><Text style={styles.sectionTitle}>Manage your school chat</Text>
+    {!circle ? <Text style={styles.emptyHint}>The school chat is not available yet. Contact GWIZA support.</Text> : <>
+      <Text style={styles.smallMuted}>Students use an anonymous alias in this circle. Private reflections and check-ins are not shown here.</Text>
+      <Field label="Circle name" value={title} onChangeText={setTitle} styles={styles} />
+      <Pressable style={styles.softButton} onPress={() => void saveTitle()} disabled={busy}><Text style={styles.softButtonText}>Save chat name</Text></Pressable>
+      <Text style={styles.sectionLabel}>MEMBERS · {studentMembers.length}</Text>
+      {studentMembers.map((member) => <View style={styles.memberRow} key={member.user_id}><View style={styles.memberCopy}><Text style={styles.chatName}>{member.display_name ?? "Anonymous student"}</Text><Text style={styles.smallMuted}>Student alias</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => Alert.alert("Remove from school chat?", "The student can be added back later.", [{ text: "Cancel" }, { text: "Remove", style: "destructive", onPress: () => void removeStudent(member) }])}><Text style={styles.dangerButtonText}>Remove</Text></Pressable></View>)}
+      {notJoined.length > 0 && <><Text style={styles.sectionLabel}>ADD SCHOOL STUDENTS</Text>{notJoined.map((student) => <View style={styles.memberRow} key={student.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{student.display_name}</Text></View><Pressable style={styles.primaryCompact} onPress={() => void addStudent(student)} disabled={busy}><Text style={styles.primaryText}>Add</Text></Pressable></View>)}</>}
+      <Pressable style={styles.dangerButton} onPress={() => Alert.alert("Clear all school chat messages?", "This permanently removes messages for everyone but keeps the anonymous school circle active.", [{ text: "Cancel" }, { text: "Clear messages", style: "destructive", onPress: () => void clearMessages() }])} disabled={busy}><Text style={styles.dangerButtonText}>Clear messages</Text></Pressable>
+    </>}
+  </View>;
+}
+
+function MobilePsychologistDashboard({ backend: client, profile, styles, onError, onOpenChat }: {
+  backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; onError: (message: string) => void;
+  onOpenChat: (studentId: string) => void;
+}) {
+  const [appointments, setAppointments] = useState<MobileAppointment[]>([]);
+  const [students, setStudents] = useState<Map<string, Profile>>(new Map());
+  const [slots, setSlots] = useState<MobileSlot[]>([]);
+  const [payments, setPayments] = useState<MobilePayment[]>([]);
+  const [startTime, setStartTime] = useState("");
+  const [meetingLinks, setMeetingLinks] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const [appointmentResult, slotResult, paymentResult] = await Promise.all([
+      client.from("care_appointments").select("id,slot_id,student_id,psychologist_id,status,student_message,meeting_url,conversation_id,created_at").eq("psychologist_id", profile.id).order("created_at", { ascending: false }).limit(100),
+      client.from("psychologist_availability").select("id,psychologist_id,starts_at,ends_at,is_open").eq("psychologist_id", profile.id).order("starts_at").limit(100),
+      client.from("psychologist_payments").select("id,period_start,amount,currency,status").eq("psychologist_id", profile.id).order("period_start", { ascending: false }).limit(12),
+    ]);
+    if (appointmentResult.error) onError(`Session requests could not be loaded: ${appointmentResult.error.message}`);
+    else {
+      const rows = (appointmentResult.data ?? []) as MobileAppointment[];
+      setAppointments(rows);
+      const ids = [...new Set(rows.map((item) => item.student_id))];
+      if (ids.length) {
+        const { data, error } = await client.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").in("id", ids);
+        if (error) onError(`Student details could not be loaded: ${error.message}`);
+        else setStudents(new Map(((data ?? []) as Profile[]).map((student) => [student.id, student])));
+      } else setStudents(new Map());
+    }
+    if (slotResult.error) onError(`Availability could not be loaded: ${slotResult.error.message}`);
+    else setSlots((slotResult.data ?? []) as MobileSlot[]);
+    if (paymentResult.error) onError(`Payment history could not be loaded: ${paymentResult.error.message}`);
+    else setPayments((paymentResult.data ?? []) as MobilePayment[]);
+  }, [client, onError, profile.id]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const channel = client.channel(`mobile-psychologist-care-${profile.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "care_appointments", filter: `psychologist_id=eq.${profile.id}` }, () => { if (active) void load(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "psychologist_availability", filter: `psychologist_id=eq.${profile.id}` }, () => { if (active) void load(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) onError("Live appointment updates are temporarily unavailable; the workspace will keep checking.");
+      });
+    const fallback = setInterval(() => { if (active) void load(); }, 30000);
+    return () => { active = false; clearInterval(fallback); void client.removeChannel(channel); };
+  }, [client, load, onError, profile.id]);
+  const requests = appointments.filter((item) => item.status === "requested");
+  const completed = appointments.filter((item) => item.status === "completed").length;
+  const confirmed = appointments.filter((item) => item.status === "confirmed").length;
+  const maximumActivity = Math.max(requests.length, confirmed, completed, 1);
+  const futureSlots = slots.filter((slot) => new Date(slot.starts_at) > new Date());
+
+  async function addSlot() {
+    const start = new Date(startTime);
+    if (!Number.isFinite(start.getTime()) || start <= new Date()) { onError("Enter a future date and time, for example 2026-12-15T14:00."); return; }
+    setBusy(true);
+    const { error } = await client.from("psychologist_availability").insert({
+      psychologist_id: profile.id, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 60_000).toISOString(), is_open: true,
+    });
+    if (error) onError(`Availability could not be saved: ${error.message}`);
+    else { setStartTime(""); await load(); }
+    setBusy(false);
+  }
+  async function updateAppointment(item: MobileAppointment, status: MobileAppointment["status"]) {
+    setBusy(true);
+    const meetingUrl = meetingLinks[item.id]?.trim() || item.meeting_url;
+    if (meetingUrl && !meetingUrl.startsWith("https://")) { onError("Enter a complete HTTPS Google Meet or video-call link."); setBusy(false); return; }
+    const { error } = await client.from("care_appointments").update({ status, meeting_url: meetingUrl }).eq("id", item.id);
+    if (error) onError(`Session request could not be updated: ${error.message}`);
+    else await load();
+    setBusy(false);
+  }
+  async function closeSlot(slot: MobileSlot) {
+    setBusy(true);
+    const { error } = await client.from("psychologist_availability").update({ is_open: false }).eq("id", slot.id);
+    if (error) onError(`Availability could not be removed: ${error.message}`);
+    else await load();
+    setBusy(false);
+  }
+
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>VERIFIED PSYCHOLOGIST</Text><Text style={styles.pageTitle}>Care workspace</Text>
+    <View style={styles.homeStats}>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>NEW REQUESTS</Text><Text style={styles.homeStatValue}>{requests.length}</Text></View>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>CONFIRMED</Text><Text style={styles.homeStatValue}>{confirmed}</Text></View>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>COMPLETED</Text><Text style={styles.homeStatValue}>{completed}</Text></View>
+      <View style={styles.homeStatCard}><Text style={styles.homeStatLabel}>OPEN TIMES</Text><Text style={styles.homeStatValue}>{futureSlots.filter((slot) => slot.is_open).length}</Text></View>
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>PRACTICE ANALYTICS</Text><Text style={styles.sectionTitle}>Session activity</Text>
+      {([["Requests", requests.length, "#e29c3e"], ["Confirmed", confirmed, "#328dd3"], ["Completed", completed, "#39ae7d"]] as const).map(([label, amount, color]) => <View style={styles.mobileBarRow} key={label}><Text style={styles.mobileBarLabel}>{label}</Text><View style={styles.mobileBarTrack}><View style={[styles.mobileBarFill, { width: `${amount / maximumActivity * 100}%`, backgroundColor: color }]} /></View><Text style={styles.mobileBarValue}>{amount}</Text></View>)}
+      <Text style={styles.smallMuted}>These are GWIZA appointments only.</Text>
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>AVAILABILITY</Text><Text style={styles.sectionTitle}>Publish a session time</Text>
+      <Field label="Start · local time (YYYY-MM-DDTHH:mm)" value={startTime} onChangeText={setStartTime} placeholder="2026-12-15T14:00" autoCapitalize="none" styles={styles} />
+      <Pressable style={styles.primary} onPress={() => void addSlot()} disabled={busy}><Text style={styles.primaryText}>Add 30-minute time slot</Text></Pressable>
+      {futureSlots.map((slot) => <View style={styles.memberRow} key={slot.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{mobileDateLabel(slot.starts_at)}</Text><Text style={styles.smallMuted}>{slot.is_open ? "Open for students" : "Booked or closed"}</Text></View>{slot.is_open && <Pressable style={styles.deleteStudentButton} onPress={() => void closeSlot(slot)}><Text style={styles.dangerButtonText}>Remove</Text></Pressable>}</View>)}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>SESSION REQUESTS</Text><Text style={styles.sectionTitle}>{requests.length} awaiting response</Text>
+      {appointments.map((item) => <View style={styles.mobileRequestCard} key={item.id}>
+        <Text style={styles.chatName}>{students.get(item.student_id)?.display_name ?? "Student"} · {item.status}</Text>
+        <Text style={styles.smallMuted}>{slots.find((slot) => slot.id === item.slot_id) ? mobileDateLabel(slots.find((slot) => slot.id === item.slot_id)!.starts_at) : "Appointment requested"}</Text>
+        {item.student_message ? <Text style={styles.bodyText}>{item.student_message}</Text> : null}
+        <View style={styles.mobileActionRow}>
+          <Pressable style={styles.softButton} onPress={() => onOpenChat(item.student_id)}><Text style={styles.softButtonText}>Open chat</Text></Pressable>
+          {item.status === "requested" && <><Pressable style={styles.primaryCompact} onPress={() => void updateAppointment(item, "confirmed")} disabled={busy}><Text style={styles.primaryText}>Accept</Text></Pressable><Pressable style={styles.deleteStudentButton} onPress={() => void updateAppointment(item, "declined")} disabled={busy}><Text style={styles.dangerButtonText}>Decline</Text></Pressable></>}
+          {item.status === "confirmed" && <Pressable style={styles.primaryCompact} onPress={() => void updateAppointment(item, "completed")} disabled={busy}><Text style={styles.primaryText}>Complete</Text></Pressable>}
+        </View>
+        {(item.status === "requested" || item.status === "confirmed") && <Field label="Optional Google Meet link" value={meetingLinks[item.id] ?? item.meeting_url ?? ""} onChangeText={(value) => setMeetingLinks((current) => ({ ...current, [item.id]: value }))} autoCapitalize="none" styles={styles} />}
+        {item.status === "confirmed" && item.meeting_url && <Pressable onPress={() => void Linking.openURL(item.meeting_url!)}><Text style={styles.linkText}>Open video session</Text></Pressable>}
+      </View>)}
+      {!appointments.length && <Text style={styles.emptyHint}>No session requests yet.</Text>}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>RECENT MONTHLY PAYMENTS</Text>
+      {payments.map((payment) => <View style={styles.memberRow} key={payment.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{payment.period_start.slice(0, 7)} · {payment.status}</Text></View><Text style={styles.paymentValue}>{payment.currency} {Number(payment.amount).toLocaleString()}</Text></View>)}
+      {!payments.length && <Text style={styles.emptyHint}>Your monthly payment records will appear here.</Text>}
+    </View>
+    <Text style={styles.smallMuted}>Google Meet links are added by the psychologist. Automatic Google Calendar/Meet account integration requires separate Google OAuth configuration.</Text>
+  </ScrollView>;
+}
+
+function MobileAppointments({ backend: client, profile, styles, onError }: {
+  backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; onError: (message: string) => void;
+}) {
+  const [slots, setSlots] = useState<MobileSlot[]>([]);
+  const [people, setPeople] = useState<Map<string, Profile>>(new Map());
+  const [appointments, setAppointments] = useState<MobileAppointment[]>([]);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState("");
+  const load = useCallback(async () => {
+    const [slotResult, appointmentResult] = await Promise.all([
+      client.from("psychologist_availability").select("id,psychologist_id,starts_at,ends_at,is_open").eq("is_open", true).gt("starts_at", new Date().toISOString()).order("starts_at").limit(100),
+      client.from("care_appointments").select("id,slot_id,student_id,psychologist_id,status,student_message,meeting_url,conversation_id,created_at").eq("student_id", profile.id).order("created_at", { ascending: false }).limit(50),
+    ]);
+    if (slotResult.error) onError(`Available times could not be loaded: ${slotResult.error.message}`);
+    else setSlots((slotResult.data ?? []) as MobileSlot[]);
+    if (appointmentResult.error) onError(`Session updates could not be loaded: ${appointmentResult.error.message}`);
+    else {
+      const rows = (appointmentResult.data ?? []) as MobileAppointment[];
+      setAppointments(rows);
+      const ids = [...new Set([...rows.map((item) => item.psychologist_id), ...((slotResult.data ?? []) as MobileSlot[]).map((slot) => slot.psychologist_id)])];
+      if (ids.length) {
+        const { data, error } = await client.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").in("id", ids);
+        if (error) onError(`Psychologist details could not be loaded: ${error.message}`);
+        else setPeople(new Map(((data ?? []) as Profile[]).map((person) => [person.id, person])));
+      } else setPeople(new Map());
+    }
+  }, [client, onError, profile.id]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const channel = client.channel(`mobile-student-appointments-${profile.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "care_appointments", filter: `student_id=eq.${profile.id}` }, () => { if (active) void load(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "psychologist_availability" }, () => { if (active) void load(); })
+      .subscribe();
+    const fallback = setInterval(() => { if (active) void load(); }, 45000);
+    return () => { active = false; clearInterval(fallback); void client.removeChannel(channel); };
+  }, [client, load, profile.id]);
+
+  async function book(slot: MobileSlot) {
+    setBusyId(slot.id);
+    const { error } = await client.rpc("book_psychologist_session", { target_slot_id: slot.id, request_message: notes[slot.id]?.trim() || null });
+    if (error) onError(`Session request could not be sent: ${error.message}`);
+    else { setNotes((current) => ({ ...current, [slot.id]: "" })); Alert.alert("Request sent", "The psychologist will respond in GWIZA."); await load(); }
+    setBusyId("");
+  }
+
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>PROFESSIONAL SUPPORT</Text><Text style={styles.pageTitle}>Book a session</Text>
+    <Text style={styles.bodyText}>Choose a time offered by a verified psychologist. Your request and note are private.</Text>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Available times</Text>
+      {slots.map((slot) => <View style={styles.mobileRequestCard} key={slot.id}>
+        <Text style={styles.chatName}>{mobileDateLabel(slot.starts_at)}</Text>
+        <Text style={styles.smallMuted}>{people.get(slot.psychologist_id)?.display_name ?? "Verified psychologist"}</Text>
+        <Field label="Optional note" value={notes[slot.id] ?? ""} onChangeText={(value) => setNotes((current) => ({ ...current, [slot.id]: value }))} styles={styles} />
+        <Pressable style={styles.primary} disabled={busyId !== ""} onPress={() => void book(slot)}><Text style={styles.primaryText}>{busyId === slot.id ? "Sending request…" : "Request this time"}</Text></Pressable>
+      </View>)}
+      {!slots.length && <Text style={styles.emptyHint}>No open times are listed. Check back later or ask a trusted adult for support.</Text>}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Your session updates</Text>
+      {appointments.map((item) => <View style={styles.memberRow} key={item.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{people.get(item.psychologist_id)?.display_name ?? "Psychologist"} · {item.status}</Text><Text style={styles.smallMuted}>{mobileDateLabel(item.created_at)}</Text></View>{item.status === "confirmed" && item.meeting_url && <Pressable style={styles.softButton} onPress={() => void Linking.openURL(item.meeting_url!)}><Text style={styles.softButtonText}>Join</Text></Pressable>}</View>)}
+      {!appointments.length && <Text style={styles.emptyHint}>Your requests and confirmations will appear here.</Text>}
+    </View>
+    <Text style={styles.safetyText}>A session request is not an emergency service. Contact a trusted adult or local emergency support if you need urgent help.</Text>
+  </ScrollView>;
+}
+
+const mobileReflectionQuestions = [
+  "I felt rested enough to manage my day.",
+  "I could focus on the things I needed to do.",
+  "I felt connected to at least one person.",
+  "I could manage the pressure I was feeling.",
+  "I had enough energy for my usual activities.",
+  "I felt safe where I spent my time.",
+  "I could ask someone for support when I needed it.",
+  "I had a moment that felt hopeful or enjoyable.",
+  "I felt respected by the people around me.",
+  "I could take a break when I needed one.",
+];
+const mobileReflectionOptions = ["Not today", "A little", "Sometimes", "Most of the time"];
+
+function MobileReflection({ backend: client, profile, styles, onError }: {
+  backend: SupabaseClient; profile: Profile; styles: ReturnType<typeof makeStyles>; onError: (message: string) => void;
+}) {
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [busy, setBusy] = useState(false);
+  const today = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`;
+  useEffect(() => {
+    let active = true;
+    void client.from("daily_reflections").select("answers").eq("student_id", profile.id).eq("reflection_date", today).maybeSingle().then(({ data, error }) => {
+      if (!active) return;
+      if (error) onError(`Your reflection could not be loaded: ${error.message}`);
+      else if (data?.answers && typeof data.answers === "object") setAnswers(data.answers as Record<string, number>);
+    });
+    return () => { active = false; };
+  }, [client, onError, profile.id, today]);
+  async function save() {
+    if (!profile.school_id) { onError("Your school connection is missing. Ask your school administrator to check your account."); return; }
+    if (Object.keys(answers).length !== mobileReflectionQuestions.length) { onError("Choose one response for every prompt before saving."); return; }
+    setBusy(true);
+    const { error } = await client.from("daily_reflections").upsert({ student_id: profile.id, school_id: profile.school_id, reflection_date: today, answers }, { onConflict: "student_id,reflection_date" });
+    if (error) onError(`Your reflection was not saved: ${error.message}`);
+    else Alert.alert("Reflection saved", "Thank you for taking a private moment for yourself.");
+    setBusy(false);
+  }
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>A PRIVATE DAILY PAUSE</Text><Text style={styles.pageTitle}>How has today felt?</Text>
+    <Text style={styles.bodyText}>Choose the response that feels closest. These prompts are for reflection, not a diagnosis or a test.</Text>
+    <View style={styles.card}><View style={styles.reflectionPrivacy}><Text style={styles.smallMuted}>Your answers are private. Your school receives anonymous combined trends only when the group is large enough.</Text></View>
+      {mobileReflectionQuestions.map((question, index) => <View style={styles.mobileReflectionQuestion} key={question}>
+        <Text style={styles.chatName}>{String(index + 1).padStart(2, "0")} · {question}</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.reflectionChoices}>
+          {mobileReflectionOptions.map((option, value) => <Pressable key={option} style={[styles.reflectionChoice, answers[String(index)] === value && styles.reflectionChoiceSelected]} onPress={() => setAnswers((current) => ({ ...current, [String(index)]: value }))}>
+            <Text style={[styles.roleText, answers[String(index)] === value && styles.roleTextActive]}>{option}</Text>
+          </Pressable>)}
+        </ScrollView>
+      </View>)}
+      <Pressable style={styles.primary} disabled={busy} onPress={() => void save()}><Text style={styles.primaryText}>{busy ? "Saving…" : "Save today's reflection"}</Text></Pressable>
+      <Text style={styles.smallMuted}>No total score is calculated. For urgent help, speak with a trusted adult or local emergency services.</Text>
+    </View>
+  </ScrollView>;
+}
+
+function MobileAdminDashboard({ backend: client, styles, onError }: {
+  backend: SupabaseClient; styles: ReturnType<typeof makeStyles>; onError: (message: string) => void;
+}) {
+  const [schools, setSchools] = useState<{ id: string; name: string; nesa_code: string | null; registered_user_id: string | null }[]>([]);
+  const [psychologists, setPsychologists] = useState<Profile[]>([]);
+  const [students, setStudents] = useState<Profile[]>([]);
+  const [bookableSlots, setBookableSlots] = useState<MobileSlot[]>([]);
+  const [slotPsychologists, setSlotPsychologists] = useState<Map<string, Profile>>(new Map());
+  const [bookingStudentId, setBookingStudentId] = useState("");
+  const [bookingNote, setBookingNote] = useState("");
+  const [bookingBusyId, setBookingBusyId] = useState("");
+  const [metrics, setMetrics] = useState<Record<string, number>>({});
+  const [moods, setMoods] = useState<{ score_1: number | null; score_2: number | null; score_3: number | null; score_4: number | null; score_5: number | null }[]>([]);
+  const [sessionStatuses, setSessionStatuses] = useState<Record<string, number>>({});
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [paymentPsychologistId, setPaymentPsychologistId] = useState("");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentPeriod, setPaymentPeriod] = useState(mobileDateKey(new Date()).slice(0, 7));
+  const [selectedSchool, setSelectedSchool] = useState<{ id: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    const [schoolResult, peopleResult, studentResult, metricResult, moodResult, appointmentResult, slotResult] = await Promise.all([
+      client.from("schools").select("id,name,nesa_code,registered_user_id").order("name"),
+      client.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").eq("role", "psychologist").order("display_name"),
+      client.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").eq("role", "student").limit(5000),
+      client.rpc("school_dashboard_metrics", { days_back: 30 }),
+      client.rpc("admin_school_mood_summary", { days_back: 30 }),
+      client.from("care_appointments").select("status"),
+      client.from("psychologist_availability").select("id,psychologist_id,starts_at,ends_at,is_open").eq("is_open", true).gt("starts_at", new Date().toISOString()).order("starts_at").limit(100),
+    ]);
+    if (schoolResult.error) onError(`School accounts could not be loaded: ${schoolResult.error.message}`);
+    else setSchools((schoolResult.data ?? []) as typeof schools);
+    if (peopleResult.error) onError(`Psychologists could not be loaded: ${peopleResult.error.message}`);
+    else setPsychologists((peopleResult.data ?? []) as Profile[]);
+    if (studentResult.error) onError(`Student totals could not be loaded: ${studentResult.error.message}`);
+    else setStudents((studentResult.data ?? []) as Profile[]);
+    if (metricResult.error) onError(`System metrics could not be loaded: ${metricResult.error.message}`);
+    else setMetrics(Object.fromEntries((metricResult.data ?? []).map((item: { metric: string; value: number }) => [item.metric, Number(item.value)])));
+    if (moodResult.error) onError(`Mood summaries could not be loaded: ${moodResult.error.message}`);
+    else setMoods((moodResult.data ?? []) as typeof moods);
+    if (appointmentResult.error) onError(`Session totals could not be loaded: ${appointmentResult.error.message}`);
+    else setSessionStatuses(Object.fromEntries(["requested", "confirmed", "completed", "declined"].map((status) => [
+      status, (appointmentResult.data ?? []).filter((item: { status: string }) => item.status === status).length,
+    ])));
+    if (slotResult.error) onError(`Available appointment times could not be loaded: ${slotResult.error.message}`);
+    else {
+      const rows = (slotResult.data ?? []) as MobileSlot[];
+      setBookableSlots(rows);
+      const ids = [...new Set(rows.map((slot) => slot.psychologist_id))];
+      if (ids.length) {
+        const { data, error } = await client.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").in("id", ids);
+        if (error) onError(`Psychologist names could not be loaded: ${error.message}`);
+        else setSlotPsychologists(new Map(((data ?? []) as Profile[]).map((person) => [person.id, person])));
+      } else setSlotPsychologists(new Map());
+    }
+  }, [client, onError]);
+  useEffect(() => { void load(); }, [load]);
+  async function createPsychologist() {
+    setBusy(true);
+    try {
+      await mobileApiPost(client, "/api/admin/create-psychologist", { displayName: displayName.trim(), email: email.trim(), password });
+      setDisplayName(""); setEmail(""); setPassword("");
+      Alert.alert("Psychologist account created", "Give the credentials to the psychologist privately. They can change their password after signing in.");
+      await load();
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "The account could not be created."); }
+    finally { setBusy(false); }
+  }
+  async function deleteSchool() {
+    if (!selectedSchool) return;
+    setBusy(true);
+    try {
+      await mobileApiPost(client, "/api/admin/delete-school", { schoolId: selectedSchool.id });
+      setSelectedSchool(null);
+      await load();
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "The school could not be deleted."); }
+    finally { setBusy(false); }
+  }
+  async function deletePsychologist(person: Profile) {
+    setBusy(true);
+    try {
+      await mobileApiPost(client, "/api/admin/delete-user", { userId: person.id });
+      await load();
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "The psychologist could not be deleted."); }
+    finally { setBusy(false); }
+  }
+  async function recordPayment() {
+    if (!paymentPsychologistId || !/^\d+(\.\d{1,2})?$/.test(paymentAmount) || Number(paymentAmount) < 0 || !/^\d{4}-\d{2}$/.test(paymentPeriod)) {
+      onError("Choose a psychologist, month, and valid non-negative RWF amount.");
+      return;
+    }
+    const [year, month] = paymentPeriod.split("-").map(Number);
+    const periodEnd = `${paymentPeriod}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, "0")}`;
+    setBusy(true);
+    const { error } = await client.from("psychologist_payments").insert({
+      psychologist_id: paymentPsychologistId,
+      period_start: `${paymentPeriod}-01`,
+      period_end: periodEnd,
+      amount: Number(paymentAmount),
+      currency: "RWF",
+      status: "pending",
+    });
+    if (error) onError(`Payment record could not be saved: ${error.message}`);
+    else { setPaymentAmount(""); Alert.alert("Payment recorded", "The pending monthly payment is now visible in the psychologist's account."); }
+    setBusy(false);
+  }
+  async function bookSession(slot: MobileSlot) {
+    if (!bookingStudentId) { onError("Choose a student before booking."); return; }
+    setBookingBusyId(slot.id);
+    const { error } = await client.rpc("book_psychologist_session", {
+      target_slot_id: slot.id,
+      request_message: bookingNote.trim() || null,
+      target_student_id: bookingStudentId,
+    });
+    if (error) onError(`Session could not be booked: ${error.message}`);
+    else {
+      setBookingNote("");
+      Alert.alert("Session requested", "The psychologist can now respond to the student and open their private chat.");
+      await load();
+    }
+    setBookingBusyId("");
+  }
+  const moodBuckets = [1, 2, 3, 4, 5].map((score) => ({
+    score,
+    count: moods.reduce((sum, item) => sum + (item[`score_${score}` as keyof typeof item] ?? 0), 0),
+    visible: moods.some((item) => item[`score_${score}` as keyof typeof item] !== null),
+  }));
+  const maxMoodCount = Math.max(...moodBuckets.map((item) => item.count), 1);
+  const maxSchoolSize = Math.max(...schools.map((school) => students.filter((person) => person.school_id === school.id).length), 1);
+  return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
+    <Text style={styles.eyebrow}>GWIZA ADMINISTRATION</Text><Text style={styles.pageTitle}>System overview</Text>
+    <View style={styles.homeStats}>
+      {[["SCHOOLS", schools.length], ["STUDENTS", students.length], ["PSYCHOLOGISTS", psychologists.length], ["SESSIONS", metrics.appointments ?? 0], ["REFLECTIONS", metrics.reflections ?? 0], ["CHECK-INS", metrics.checkins ?? 0]].map(([label, amount]) => <View style={styles.homeStatCard} key={label}><Text style={styles.homeStatLabel}>{label}</Text><Text style={styles.homeStatValue}>{amount}</Text></View>)}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>CARE ACTIVITY · LAST 30 DAYS</Text><Text style={styles.sectionTitle}>Session pipeline</Text>
+      {([["Requests", sessionStatuses.requested ?? 0, "#e29c3e"], ["Confirmed", sessionStatuses.confirmed ?? 0, "#328dd3"], ["Completed", sessionStatuses.completed ?? 0, "#39ae7d"], ["Declined", sessionStatuses.declined ?? 0, "#aa72df"]] as const).map(([label, count, color]) => <View style={styles.mobileBarRow} key={label}><Text style={styles.mobileBarLabel}>{label}</Text><View style={styles.mobileBarTrack}><View style={[styles.mobileBarFill, { width: `${count / Math.max(...Object.values(sessionStatuses), 1) * 100}%`, backgroundColor: color }]} /></View><Text style={styles.mobileBarValue}>{count}</Text></View>)}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>PRIVACY-SUPPRESSED · LAST 30 DAYS</Text><Text style={styles.sectionTitle}>Mood check-ins</Text>
+      {moodBuckets.map((item, index) => <View style={styles.mobileBarRow} key={item.score}><Text style={styles.mobileBarLabel}>Level {item.score}</Text><View style={styles.mobileBarTrack}><View style={[styles.mobileBarFill, { width: `${item.count / maxMoodCount * 100}%`, backgroundColor: ["#398dce", "#36ae83", "#e4ae43", "#e27959", "#aa73dc"][index] }]} /></View><Text style={styles.mobileBarValue}>{item.visible ? item.count : "—"}</Text></View>)}
+      <Text style={styles.smallMuted}>Counts under five are suppressed. This is not a diagnosis.</Text>
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>SCHOOL ENROLMENT</Text><Text style={styles.sectionTitle}>Students by participating school</Text>
+      {schools.map((school, index) => {
+        const count = students.filter((person) => person.school_id === school.id).length;
+        return <View style={styles.mobileBarRow} key={school.id}><Text style={styles.mobileBarLabel} numberOfLines={1}>{school.name}</Text><View style={styles.mobileBarTrack}><View style={[styles.mobileBarFill, { width: `${count / maxSchoolSize * 100}%`, backgroundColor: ["#398dce", "#36ae83", "#aa73dc", "#e4ae43", "#e27959"][index % 5] }]} /></View><Text style={styles.mobileBarValue}>{count}</Text></View>;
+      })}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>CARE COORDINATION</Text><Text style={styles.sectionTitle}>Book for a student</Text>
+      <Text style={styles.smallMuted}>Select a student, then an open psychologist time. The request belongs to that student.</Text>
+      {students.map((student) => <Pressable key={student.id} style={[styles.memberRow, bookingStudentId === student.id && styles.reflectionChoiceSelected]} onPress={() => setBookingStudentId(student.id)}><View style={styles.memberCopy}><Text style={styles.chatName}>{student.display_name}</Text><Text style={styles.smallMuted}>{student.school ?? "Participating school"}</Text></View><Text style={styles.smallMuted}>{bookingStudentId === student.id ? "Selected" : "Choose"}</Text></Pressable>)}
+      {!students.length && <Text style={styles.emptyHint}>Students appear here when schools add accounts.</Text>}
+      {bookingStudentId ? <Field label="Optional note for psychologist" value={bookingNote} onChangeText={setBookingNote} styles={styles} /> : null}
+      {bookableSlots.map((slot) => <View style={styles.mobileRequestCard} key={slot.id}><Text style={styles.chatName}>{mobileDateLabel(slot.starts_at)}</Text><Text style={styles.smallMuted}>{slotPsychologists.get(slot.psychologist_id)?.display_name ?? "Verified psychologist"}</Text><Pressable style={styles.primary} disabled={!bookingStudentId || bookingBusyId !== ""} onPress={() => void bookSession(slot)}><Text style={styles.primaryText}>{bookingBusyId === slot.id ? "Sending request…" : "Book for selected student"}</Text></Pressable></View>)}
+      {!bookableSlots.length && <Text style={styles.emptyHint}>No psychologist times are currently open.</Text>}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionTitle}>Participating schools · {schools.length}</Text>
+      {schools.map((school) => <View style={styles.memberRow} key={school.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{school.name}</Text><Text style={styles.smallMuted}>{school.registered_user_id ? "Registered" : "Not registered"} · {school.nesa_code ? `NESA ${school.nesa_code}` : "Code unconfirmed"}</Text></View>{school.registered_user_id && <Pressable style={styles.deleteStudentButton} onPress={() => setSelectedSchool(school)}><Text style={styles.dangerButtonText}>Danger zone</Text></Pressable>}</View>)}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>TRUSTED PROFESSIONALS</Text><Text style={styles.sectionTitle}>Create psychologist account</Text>
+      <Field label="Full name" value={displayName} onChangeText={setDisplayName} styles={styles} />
+      <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" styles={styles} />
+      <Field label="Temporary password · 8 characters minimum" value={password} onChangeText={setPassword} secureTextEntry styles={styles} />
+      <Pressable style={styles.primary} disabled={busy || !displayName.trim() || !email.trim() || password.length < 8} onPress={() => void createPsychologist()}><Text style={styles.primaryText}>Create verified account</Text></Pressable>
+      {psychologists.map((person) => <View style={styles.memberRow} key={person.id}><View style={styles.memberCopy}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>Verified psychologist</Text></View><Pressable style={styles.deleteStudentButton} onPress={() => Alert.alert("Delete psychologist?", `${person.display_name}'s account and sessions will be permanently deleted.`, [{ text: "Cancel" }, { text: "Delete", style: "destructive", onPress: () => void deletePsychologist(person) }])}><Text style={styles.dangerButtonText}>Delete</Text></Pressable></View>)}
+    </View>
+    <View style={styles.card}><Text style={styles.sectionLabel}>PAYROLL</Text><Text style={styles.sectionTitle}>Record a monthly payment</Text>
+      <Text style={styles.smallMuted}>Selected: {psychologists.find((person) => person.id === paymentPsychologistId)?.display_name ?? "Choose a psychologist below"}</Text>
+      {psychologists.map((person) => <Pressable key={person.id} style={styles.softButton} onPress={() => setPaymentPsychologistId(person.id)}><Text style={styles.softButtonText}>{paymentPsychologistId === person.id ? "Selected · " : ""}{person.display_name}</Text></Pressable>)}
+      <Field label="Month (YYYY-MM)" value={paymentPeriod} onChangeText={setPaymentPeriod} placeholder="2026-12" styles={styles} />
+      <Field label="Amount · RWF" value={paymentAmount} onChangeText={setPaymentAmount} keyboardType="decimal-pad" styles={styles} />
+      <Pressable style={styles.primary} onPress={() => void recordPayment()} disabled={busy || !paymentPsychologistId || !paymentAmount}><Text style={styles.primaryText}>Save pending payment</Text></Pressable>
+    </View>
+    <MobileConfirmDialog visible={Boolean(selectedSchool)} title="Danger zone: delete school?" message={`${selectedSchool?.name ?? "This school"}, its school account and every student account and record will be permanently removed.`} confirmLabel={busy ? "Deleting…" : "Delete school"} styles={styles} onCancel={() => setSelectedSchool(null)} onConfirm={() => void deleteSchool()} />
+  </ScrollView>;
 }
 
 function MobileHomeDashboard({ backend: client, profile, styles, onlineIds, onNavigate, onOpenProfessional }: {
@@ -557,6 +1205,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
   const [groupName, setGroupName] = useState("");
   const [groupPeople, setGroupPeople] = useState<string[]>([]);
   const [actionChat, setActionChat] = useState<Chat | null>(null);
+  const [actionChatTitle, setActionChatTitle] = useState("");
   const [confirmDeleteChat, setConfirmDeleteChat] = useState<Chat | null>(null);
   const [confirmDeleteMessageId, setConfirmDeleteMessageId] = useState("");
   const paneOpacity = useRef(new Animated.Value(0)).current;
@@ -633,13 +1282,26 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
           ? { ...chat, title: partnerNames.get(chat.id) ?? chat.title }
           : chat));
       } else setChats([]);
-      const [professionalResult, memberResult] = await Promise.all([
-        client.from("profiles").select("id,display_name,role,school,avatar_url").eq("role", "psychologist").neq("id", profile.id).order("display_name").limit(32),
-        client.from("profiles").select("id,display_name,role,school,avatar_url").neq("role", "psychologist").neq("id", profile.id).order("display_name").limit(80),
-      ]);
-      if (professionalResult.error) onError(professionalResult.error.message);
-      if (memberResult.error) onError(memberResult.error.message);
-      setPeople([...(professionalResult.data ?? []), ...(memberResult.data ?? [])] as Profile[]);
+      if (profile.role === "psychologist") {
+        const { data: appointmentRows, error: appointmentError } = await client.from("care_appointments").select("student_id").eq("psychologist_id", profile.id);
+        if (appointmentError) onError(appointmentError.message);
+        const studentIds = [...new Set((appointmentRows ?? []).map((item) => item.student_id as string))];
+        if (studentIds.length) {
+          const { data, error } = await client.from("profiles").select("id,display_name,role,school,school_id,avatar_url").in("id", studentIds);
+          if (error) onError(error.message);
+          setPeople((data ?? []) as Profile[]);
+        } else setPeople([]);
+      } else if (profile.role === "school" && profile.school_id) {
+        setPeople([]);
+      } else {
+        const [professionalResult, memberResult] = await Promise.all([
+          client.from("profiles").select("id,display_name,role,school,school_id,avatar_url").eq("role", "psychologist").neq("id", profile.id).order("display_name").limit(32),
+          client.from("profiles").select("id,display_name,role,school,school_id,avatar_url").eq("role", "student").neq("id", profile.id).order("display_name").limit(80),
+        ]);
+        if (professionalResult.error) onError(professionalResult.error.message);
+        if (memberResult.error) onError(memberResult.error.message);
+        setPeople([...(professionalResult.data ?? []), ...(memberResult.data ?? [])] as Profile[]);
+      }
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "The community list could not be refreshed.");
     } finally {
@@ -842,6 +1504,13 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
       await load();
     }
   }
+  async function renameSchoolCircle(chat: Chat) {
+    const title = actionChatTitle.trim();
+    if (!title) { onError("Enter a name for the school chat."); return; }
+    const { error } = await client.from("conversations").update({ title }).eq("id", chat.id);
+    if (error) onError(`School chat name could not be updated: ${error.message}`);
+    else { setActionChat(null); await load(); }
+  }
   async function forwardMessage(destinationId: string) {
     if (!active || !forwardId || !destinationId) return;
     const { error } = await client.rpc("forward_gwiza_message", {
@@ -932,7 +1601,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
     <>
     <Animated.View style={{ flex: 1, opacity: paneOpacity, transform: [{ translateY: paneOffset }] }}>
     <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
-      <View style={styles.sectionHeading}><View><Text style={styles.eyebrow}>YOUR SUPPORT SPACE</Text><Text style={styles.pageTitle}>Messages</Text></View><Pressable style={styles.smallAction} onPress={() => setShowGroup(true)}><Text style={styles.smallActionText}>＋ Group</Text></Pressable></View>
+      <View style={styles.sectionHeading}><View><Text style={styles.eyebrow}>YOUR SUPPORT SPACE</Text><Text style={styles.pageTitle}>Messages</Text></View>{profile.role !== "school" && <Pressable style={styles.smallAction} onPress={() => setShowGroup(true)}><Text style={styles.smallActionText}>＋ Group</Text></Pressable>}</View>
       <Pressable style={styles.refreshLine} onPress={() => void load(true)}><Text style={styles.smallMuted}>{refreshing ? "Refreshing…" : "Tap to refresh your support circle"}</Text></Pressable>
       <Text style={styles.sectionLabel}>YOUR CONVERSATIONS</Text>
       {chats.map((chat) => {
@@ -952,6 +1621,7 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
                 if (!canDelete) return;
                 suppressChatOpen.current = true;
                 setActionChat(chat);
+                setActionChatTitle(chat.title ?? "");
                 setTimeout(() => { suppressChatOpen.current = false; }, 800);
               }}
               delayLongPress={350}
@@ -961,16 +1631,21 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
               <View style={styles.chatRowText}><Text style={styles.chatName}>{chat.title ?? (chat.kind === "anonymous" ? "The anonymous circle" : "Support chat")}</Text><Text style={styles.smallMuted}>{chat.kind === "anonymous" ? "Share without your name" : chat.kind === "group" ? "Group conversation" : "Private chat"}</Text></View>
               <Text style={styles.rowArrow}>›</Text>
             </Pressable>
-            {canDelete && <Pressable style={styles.chatRowMore} onPress={() => setActionChat(chat)} accessibilityRole="button" accessibilityLabel="Conversation actions"><Text style={styles.messageMore}>···</Text></Pressable>}
+            {canDelete && <Pressable style={styles.chatRowMore} onPress={() => { setActionChat(chat); setActionChatTitle(chat.title ?? ""); }} accessibilityRole="button" accessibilityLabel="Conversation actions"><Text style={styles.messageMore}>···</Text></Pressable>}
           </View>
         );
       })}
       {!chats.length && <Text style={styles.emptyHint}>Your anonymous support circle will appear here after the database is set up.</Text>}
-      <Text style={[styles.sectionLabel, styles.peopleLabel]}>VERIFIED PSYCHOLOGISTS</Text>
-      {people.filter((person) => person.role === "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}, verified psychologist${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}>{person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.personPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}</View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.school || "Verified GWIZA professional"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
-      {!people.some((person) => person.role === "psychologist") && <Text style={styles.emptyHint}>No verified psychologists are listed yet.</Text>}
-      <Text style={[styles.sectionLabel, styles.peopleLabel]}>COMMUNITY MEMBERS</Text>
-      {people.filter((person) => person.role !== "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>GWIZA community member</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      {profile.role === "student" && <>
+        <Text style={[styles.sectionLabel, styles.peopleLabel]}>VERIFIED PSYCHOLOGISTS</Text>
+        {people.filter((person) => person.role === "psychologist").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}, verified psychologist${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}>{person.avatar_url ? <Image source={{ uri: person.avatar_url }} style={styles.personPhoto} /> : <Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text>}</View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>{person.school || "Verified GWIZA professional"}</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+        {!people.some((person) => person.role === "psychologist") && <Text style={styles.emptyHint}>No verified psychologists are listed yet.</Text>}
+        <Text style={[styles.sectionLabel, styles.peopleLabel]}>STUDENTS & COMMUNITY</Text>
+        {people.filter((person) => person.role === "student").map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)} accessibilityLabel={`${person.display_name}${onlineIds.has(person.id) ? ", online" : ""}`}><View style={styles.personAvatarWrap}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View>{onlineIds.has(person.id) && <View style={styles.onlineDot} />}</View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>GWIZA student</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      </>}
+      {profile.role === "psychologist" && <><Text style={[styles.sectionLabel, styles.peopleLabel]}>STUDENTS WITH REQUESTS</Text>
+        {people.map((person) => <Pressable key={person.id} style={styles.chatRow} onPress={() => void openPerson(person)}><View style={styles.personAvatar}><Text style={styles.chatAvatarText}>{person.display_name.slice(0, 1).toUpperCase()}</Text></View><View style={styles.chatRowText}><Text style={styles.chatName}>{person.display_name}</Text><Text style={styles.smallMuted}>Session request or appointment</Text></View><Text style={styles.rowArrow}>›</Text></Pressable>)}
+      </>}
       <Text style={styles.safetyText}>Peer support is not professional or emergency care. Ask a trusted adult or school counsellor for help when you need it.</Text>
     </ScrollView>
     </Animated.View>
@@ -993,10 +1668,15 @@ function MobileMessages({ backend: client, profile, styles, colors, homeVersion,
         <View style={styles.modalCard}>
           <Text style={styles.sectionTitle}>Conversation actions</Text>
           <Text style={styles.smallMuted}>{actionChat?.title ?? "Support conversation"}</Text>
+          {profile.role === "school" && actionChat?.kind === "anonymous" && actionChat.created_by === profile.id && <>
+            <Text style={styles.smallMuted}>Manage this school's anonymous student space.</Text>
+            <TextInput style={styles.input} value={actionChatTitle} onChangeText={setActionChatTitle} placeholder="Anonymous student space" placeholderTextColor={colors.muted} maxLength={70} />
+            <Pressable style={styles.primary} onPress={() => actionChat && void renameSchoolCircle(actionChat)}><Text style={styles.primaryText}>Save chat name</Text></Pressable>
+          </>}
           <Pressable style={styles.dangerButton} onPress={() => {
             setConfirmDeleteChat(actionChat);
             setActionChat(null);
-          }}><Text style={styles.dangerButtonText}>Delete chat</Text></Pressable>
+          }}><Text style={styles.dangerButtonText}>{profile.role === "school" && actionChat?.kind === "anonymous" ? "Delete school chat" : "Delete chat"}</Text></Pressable>
           <Pressable style={styles.softButton} onPress={() => setActionChat(null)}><Text style={styles.softButtonText}>Cancel</Text></Pressable>
         </View>
       </View>
@@ -1291,7 +1971,7 @@ function MobileProfile({ backend: client, profile, session, styles, colors, onSi
   }
   return <ScrollView style={styles.page} contentContainerStyle={styles.pageContent}>
     <Text style={styles.eyebrow}>YOUR ACCOUNT, YOUR CHOICES</Text><Text style={styles.pageTitle}>Profile & settings</Text>
-    <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]}>{name}</Text><Text style={styles.smallMuted}>{roleOptions.find((option) => option.value === profile.role)?.label ?? profile.role}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
+    <View style={styles.card}><Pressable style={styles.profileAvatar} onPress={() => void pickAvatar()}>{avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.profilePhoto} /> : <Text style={styles.profileInitial}>{name.trim().slice(0, 1).toUpperCase()}</Text>}</Pressable><Pressable onPress={() => void pickAvatar()}><Text style={styles.linkText}>Change profile photo</Text></Pressable><Text style={[styles.sectionTitle, styles.nameHeading]}>{name}</Text><Text style={styles.smallMuted}>{roleLabel(profile.role)}</Text><Text style={[styles.label, styles.fieldGap]}>DISPLAY NAME</Text><TextInput style={styles.input} value={name} onChangeText={setName} maxLength={70} /><Text style={styles.label}>EMAIL ADDRESS</Text><TextInput style={[styles.input, styles.readOnly]} value={session.user.email ?? ""} editable={false} /><Text style={styles.label}>SCHOOL OR COMMUNITY</Text><TextInput style={styles.input} value={school} onChangeText={setSchool} maxLength={100} placeholder="Optional" placeholderTextColor={colors.muted} /><Pressable style={styles.primary} onPress={() => void saveProfile()} disabled={busy}><Text style={styles.primaryText}>Save profile</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Account security</Text><Text style={styles.smallMuted}>Confirm your current password before changing it.</Text><View style={styles.passwordLabel}><Text style={styles.label}>Current password</Text><Pressable onPress={() => setShowCurrentPassword(!showCurrentPassword)}><Text style={styles.showPassword}>{showCurrentPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={currentPassword} onChangeText={setCurrentPassword} placeholder="Current password" placeholderTextColor={colors.muted} secureTextEntry={!showCurrentPassword} autoComplete="current-password" /><View style={styles.passwordLabel}><Text style={styles.label}>New password</Text><Pressable onPress={() => setShowNewPassword(!showNewPassword)}><Text style={styles.showPassword}>{showNewPassword ? "Hide" : "Show"}</Text></Pressable></View><TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="New password (8+ characters)" placeholderTextColor={colors.muted} secureTextEntry={!showNewPassword} autoComplete="new-password" /><Pressable style={styles.softButton} onPress={() => void savePassword()} disabled={busy}><Text style={styles.softButtonText}>Update password</Text></Pressable></View>
     <View style={styles.card}><Text style={styles.sectionTitle}>Need professional support?</Text><Text style={styles.bodyText}>Reach a verified psychologist through the GWIZA community, or ask a trusted adult to help you find support.</Text></View>
     <Pressable style={styles.signOutButton} onPress={onSignOut}><Text style={styles.signOutText}>Sign out</Text></Pressable>
@@ -1308,8 +1988,9 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   brandIcon: { width: 31, height: 31, alignItems: "center", justifyContent: "center", borderRadius: 10, overflow: "hidden" }, brandIconImage: { width: 31, height: 31 },
   topTitle: { marginLeft: 9, justifyContent: "center" }, brand: { color: c.ink, fontSize: 13, fontWeight: "800", letterSpacing: 1 }, topSubtitle: { marginTop: 1, color: c.blue, fontSize: 9 },
   themeButton: { width: 35, height: 35, marginLeft: "auto", alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: c.surfaceAlt }, themeGlyph: { color: c.ink, fontSize: 18 },
-  screen: { flex: 1 }, bottomBar: { height: 59, flexDirection: "row", alignItems: "center", justifyContent: "space-around", paddingBottom: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface, elevation: 8 },
-  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 10 }, tabActive: { color: c.blue, fontWeight: "700" },
+  screen: { flex: 1 }, bottomBar: { height: 59, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, backgroundColor: c.surface, elevation: 8 },
+  bottomTabs: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", minWidth: "100%", paddingHorizontal: 3, paddingBottom: 3 },
+  tab: { width: 68, alignItems: "center", justifyContent: "center", gap: 2 }, tabGlyph: { color: c.muted, fontSize: 22, lineHeight: 24 }, tabLabel: { color: c.muted, fontSize: 9 }, tabActive: { color: c.blue, fontWeight: "700" },
   authWrap: { flex: 1, backgroundColor: c.background }, authScroll: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 22, paddingVertical: 24 },
   authLogo: { width: 42, height: 42, alignItems: "center", justifyContent: "center", marginBottom: 17, borderRadius: 14, overflow: "hidden" }, authLogoImage: { width: 42, height: 42 },
   authEyebrow: { color: c.greenDark, fontSize: 9, fontWeight: "800", letterSpacing: 1.5 }, authTitle: { marginTop: 14, color: c.ink, fontSize: 32, lineHeight: 38, fontWeight: "600", letterSpacing: -1.3 },
@@ -1319,6 +2000,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   field: { marginBottom: 11 }, label: { marginBottom: 6, color: c.ink, fontSize: 10, fontWeight: "700" }, input: { minHeight: 43, paddingHorizontal: 11, paddingVertical: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, color: c.ink, fontSize: 12 },
   passwordLabel: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, showPassword: { marginBottom: 6, color: c.greenDark, fontSize: 10, fontWeight: "600" },
   roleRow: { gap: 6, paddingBottom: 11 }, roleChip: { paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20, borderWidth: 1, borderColor: c.line }, roleSelected: { borderColor: c.green, backgroundColor: c.greenSoft }, roleText: { color: c.muted, fontSize: 9 }, roleTextActive: { color: c.greenDark, fontWeight: "700" },
+  schoolPicker: { maxHeight: 180, marginBottom: 8 }, schoolChoice: { minHeight: 34, justifyContent: "center", marginBottom: 4, paddingHorizontal: 8, borderWidth: 1, borderColor: c.line, borderRadius: 6, backgroundColor: c.surface },
   primary: { minHeight: 42, alignItems: "center", justifyContent: "center", marginTop: 7, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.blue }, primaryText: { color: "#fff", fontSize: 11, fontWeight: "700" }, disabled: { opacity: .6 },
   safetyText: { marginTop: 15, color: c.muted2, fontSize: 9, lineHeight: 15 }, errorBanner: { paddingHorizontal: 12, paddingVertical: 8, backgroundColor: c.surfaceAlt }, errorText: { color: c.danger, fontSize: 10, lineHeight: 15 },
   page: { flex: 1, backgroundColor: c.background }, pageContent: { padding: 13, paddingBottom: 20 }, sectionHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
@@ -1382,4 +2064,7 @@ const makeStyles = (c: Palette) => StyleSheet.create({
   journalInput: { minHeight: 130, marginTop: 8, textAlignVertical: "top" }, privateText: { marginTop: 9, color: c.muted, fontSize: 10 }, wordCount: { marginTop: 5, color: c.muted2, fontSize: 9 }, entryRow: { flexDirection: "row", alignItems: "center", minHeight: 60, paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, entryDate: { marginTop: 4, color: c.muted2, fontSize: 9 },
   profileAvatar: { width: 53, height: 53, alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 9, borderRadius: 27, backgroundColor: c.greenSoft }, profilePhoto: { width: 53, height: 53 }, profileInitial: { color: c.greenDark, fontSize: 20, fontWeight: "700" }, nameHeading: { marginTop: 8 }, fieldGap: { marginTop: 15 }, readOnly: { color: c.muted }, softButton: { minHeight: 38, alignItems: "center", justifyContent: "center", marginTop: 9, borderRadius: 7, borderWidth: 1, borderColor: c.line }, softButtonText: { color: c.ink, fontSize: 10, fontWeight: "600" }, signOutButton: { minHeight: 40, alignItems: "center", justifyContent: "center", marginTop: 13, borderRadius: 8, borderWidth: 1, borderColor: c.line }, signOutText: { color: c.danger, fontSize: 10, fontWeight: "700" },
   modalBackdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 18, backgroundColor: "rgba(0,0,0,0.42)" }, modalCard: { width: "100%", maxHeight: "85%", padding: 16, borderRadius: 13, backgroundColor: c.surface }, memberList: { maxHeight: 220, marginTop: 4 }, memberOption: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 39, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, memberCheck: { width: 17, height: 17, borderWidth: 1, borderColor: c.line, borderRadius: 4, color: c.green, textAlign: "center", fontSize: 12 }, memberCheckOn: { borderColor: c.green, backgroundColor: c.greenSoft }, modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 13 }, dangerButton: { minHeight: 40, alignItems: "center", justifyContent: "center", marginTop: 8, paddingHorizontal: 12, borderRadius: 7, backgroundColor: c.danger }, dangerButtonText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  mobileBarRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 }, mobileBarLabel: { width: 65, color: c.muted, fontSize: 9 }, mobileBarTrack: { flex: 1, height: 9, overflow: "hidden", borderRadius: 7, backgroundColor: c.surfaceAlt }, mobileBarFill: { height: "100%", borderRadius: 7 }, mobileBarValue: { width: 24, color: c.ink, fontSize: 9, textAlign: "right" },
+  memberRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 47, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, memberCopy: { flex: 1, gap: 4 }, deleteStudentButton: { minHeight: 30, justifyContent: "center", paddingHorizontal: 9, borderRadius: 6, backgroundColor: c.danger }, primaryCompact: { minHeight: 31, justifyContent: "center", paddingHorizontal: 10, borderRadius: 6, backgroundColor: c.blue }, mobileRequestCard: { gap: 7, marginTop: 9, padding: 10, borderWidth: 1, borderColor: c.line, borderRadius: 8 }, mobileActionRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }, paymentValue: { color: c.ink, fontSize: 10, fontWeight: "700" },
+  mobileReflectionQuestion: { gap: 7, marginTop: 11, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.line }, reflectionPrivacy: { padding: 8, borderRadius: 7, backgroundColor: c.greenSoft }, reflectionChoices: { gap: 5 }, reflectionChoice: { minHeight: 31, justifyContent: "center", paddingHorizontal: 8, borderWidth: 1, borderColor: c.line, borderRadius: 7 }, reflectionChoiceSelected: { borderColor: c.blue, backgroundColor: c.blueSoft },
 });

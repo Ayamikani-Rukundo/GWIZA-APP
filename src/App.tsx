@@ -10,20 +10,23 @@ import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
 import type { AppRole, ChatMessage, Conversation, MessageDelivery, MessageReaction, Profile } from "./supabase";
 
-type AuthMode = "signin" | "signup";
-type View = "home" | "chats" | "checkin" | "journal" | "people" | "settings" | "admin";
+type AuthMode = "signin" | "signup" | "confirm";
+type View = "home" | "chats" | "checkin" | "reflection" | "journal" | "people" | "appointments" | "school" | "psychologist" | "settings" | "admin";
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 
-const roleOptions: { value: AppRole; label: string }[] = [
-  { value: "student", label: "Student" },
-  { value: "teacher", label: "Teacher" },
-  { value: "parent", label: "Parent / guardian" },
-  { value: "other", label: "Other" },
-  { value: "psychologist", label: "Psychologist (code required)" },
-];
+type SchoolOption = { id: string; name: string; nesa_code: string | null; is_registered: boolean };
+type SignInAudience = "student" | "school" | "professional";
 
 function initials(name = "") {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "G";
+}
+
+function roleLabel(role: AppRole) {
+  if (role === "admin") return "GWIZA administrator";
+  if (role === "school") return "School";
+  if (role === "psychologist") return "Verified psychologist";
+  if (role === "student") return "Student";
+  return "Community member";
 }
 
 function formatTime(date: string) {
@@ -163,18 +166,17 @@ export default function App() {
   if (session && !profile) {
     return <div className="loading-screen"><div className="loading-mark">g</div><span>{notice || "Preparing your private space…"}</span></div>;
   }
-  return <Landing dark={dark} onToggleTheme={toggleTheme} installPrompt={installPrompt} onInstallConsumed={() => setInstallPrompt(null)} notice={notice} onNotice={setNotice} />;
+  return <Landing dark={dark} onToggleTheme={toggleTheme} installPrompt={installPrompt} onInstallConsumed={() => setInstallPrompt(null)} notice={notice} />;
 }
 
 function Landing({
-  dark, onToggleTheme, installPrompt, onInstallConsumed, notice, onNotice,
+  dark, onToggleTheme, installPrompt, onInstallConsumed, notice,
 }: {
   dark: boolean;
   onToggleTheme: () => void;
   installPrompt: InstallEvent | null;
   onInstallConsumed: () => void;
   notice: string;
-  onNotice: (message: string) => void;
 }) {
   const [mode, setMode] = useState<AuthMode>("signin");
   const [showPassword, setShowPassword] = useState(false);
@@ -182,9 +184,27 @@ function Landing({
   const [formMessage, setFormMessage] = useState("");
   const [showGuide, setShowGuide] = useState<"phone" | "desktop" | null>(null);
   const [installMessage, setInstallMessage] = useState("");
-  const [role, setRole] = useState<AppRole>("student");
-  const [form, setForm] = useState({ email: "", password: "", name: "", school: "", invitation: "" });
+  const [signInAudience, setSignInAudience] = useState<SignInAudience>("student");
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState("");
+  const [schoolSearch, setSchoolSearch] = useState("");
+  const [confirmationCode, setConfirmationCode] = useState("");
+  const [form, setForm] = useState({ email: "", password: "", name: "" });
   const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim();
+  const selectedSchool = schools.find((school) => school.id === selectedSchoolId) ?? null;
+  const visibleSchools = schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase()));
+
+  useEffect(() => {
+    if (mode !== "signup" || !supabase) return;
+    let active = true;
+    void supabase.rpc("list_public_gwiza_schools").then(({ data, error }) => {
+      if (!active) return;
+      if (error?.code === "PGRST202") setFormMessage("The participating school list is unavailable. The school workflow migration may not be applied yet; ask the administrator to apply the latest migration, then reload.");
+      else if (error) setFormMessage(`Participating schools could not be loaded: ${error.message}`);
+      else setSchools((data ?? []) as SchoolOption[]);
+    });
+    return () => { active = false; };
+  }, [mode]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -198,37 +218,30 @@ function Landing({
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password });
         if (error) throw error;
+      } else if (mode === "confirm") {
+        const { error } = await supabase.auth.verifyOtp({
+          email: form.email.trim(),
+          token: confirmationCode.trim(),
+          type: "signup",
+        });
+        if (error) throw error;
+        setFormMessage("School email confirmed. Your account is ready.");
       } else {
-        if (role === "psychologist") {
-          if (!form.invitation.trim()) throw new Error("Enter the invitation code provided by the GWIZA administrator.");
-          const response = await fetch("/api/psychologist-signup", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              email: form.email.trim(),
-              password: form.password,
-              displayName: form.name.trim(),
-              school: form.school.trim(),
-              inviteCode: form.invitation.trim(),
-            }),
-          });
-          const result = await response.json().catch(() => null) as { error?: string } | null;
-          if (!response.ok) throw new Error(result?.error ?? "Psychologist registration is temporarily unavailable.");
-          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email: form.email.trim(), password: form.password });
-          if (signInError) throw new Error(`Your account is verified, but automatic sign-in failed. Please sign in: ${signInError.message}`);
-          if (!signInData.session) throw new Error("Your account is verified, but automatic sign-in did not start. Please sign in.");
-          setFormMessage("Your psychologist account is verified and ready. Welcome to GWIZA.");
-          return;
-        }
+        if (selectedSchoolId === "other") throw new Error("GWIZA is currently onboarding the participating schools listed here. Please contact the GWIZA team to request that another school be added.");
+        if (!selectedSchoolId) throw new Error("Choose a participating school to register.");
+        if (!selectedSchool) throw new Error("Choose a school from the list.");
+        if (selectedSchool.is_registered) throw new Error("This school already has a GWIZA account. Sign in with that account or contact the GWIZA administrator.");
         const { data, error } = await supabase.auth.signUp({
           email: form.email.trim(),
           password: form.password,
-          options: { data: { display_name: form.name.trim(), school: form.school.trim() || null, role } },
+          options: { data: { display_name: form.name.trim(), school_id: selectedSchoolId, role: "school" } },
         });
         if (error) throw error;
-        setFormMessage(data.session
-          ? "Your account is ready. Welcome to GWIZA."
-          : "Account created. Check your email to confirm it, then sign in.");
+        if (data.session) setFormMessage("School account created. Welcome to GWIZA.");
+        else {
+          setMode("confirm");
+          setFormMessage("A confirmation code was sent to the school email. Enter it below to activate the account.");
+        }
       }
     } catch (error) {
       setFormMessage(getErrorMessage(error));
@@ -314,30 +327,41 @@ function Landing({
         </div>
         <div className="auth-content">
           <div className="auth-mark">GWIZA APP <span>peer support</span></div>
-          <h2>{mode === "signin" ? "Welcome back." : "A space for you."}</h2>
-          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : "Create a private community account."}</p>
-          <div className="auth-tabs" role="tablist">
+          <h2>{mode === "signin" ? "Welcome back." : mode === "confirm" ? "Confirm your school email." : "Register your school."}</h2>
+          <p className="auth-subtitle">{mode === "signin" ? "Sign in to your support space." : mode === "confirm" ? "Enter the one-time code sent to your school email." : "Create the school account used to manage student access."}</p>
+          {mode !== "confirm" ? <div className="auth-tabs" role="tablist">
             <button className={mode === "signin" ? "active" : ""} onClick={() => { setMode("signin"); setFormMessage(""); }}>Sign in</button>
-            <button className={mode === "signup" ? "active" : ""} onClick={() => { setMode("signup"); setFormMessage(""); }}>Create account</button>
-          </div>
+            <button className={mode === "signup" ? "active" : ""} onClick={() => { setMode("signup"); setFormMessage(""); }}>Register school</button>
+          </div> : <button className="school-confirm-back" onClick={() => { setMode("signin"); setConfirmationCode(""); setFormMessage(""); }}>Back to sign in</button>}
+          {mode === "signin" && <div className="signin-audience" aria-label="Choose account type">
+            {([["student", "Student"], ["school", "School"], ["professional", "Psychologist / Admin"]] as const).map(([key, label]) =>
+              <button type="button" className={signInAudience === key ? "active" : ""} key={key} onClick={() => setSignInAudience(key)}>{label}</button>)}
+          </div>}
           <form className="auth-form" onSubmit={(event) => void submit(event)}>
             {mode === "signup" && (
               <>
-                <label>Your name<input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="What should we call you?" required maxLength={70} /></label>
-                <label>I am a<select value={role} onChange={(event) => setRole(event.target.value as AppRole)}>{roleOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
-                {(role === "student" || role === "teacher") && <label>School<input value={form.school} onChange={(event) => setForm({ ...form, school: event.target.value })} placeholder="Your school" maxLength={100} required /></label>}
-                {role === "psychologist" && <label>Psychologist invitation code<input autoComplete="one-time-code" value={form.invitation} onChange={(event) => setForm({ ...form, invitation: event.target.value })} placeholder="Enter your one-time code" required /></label>}
+                <label>Your full name<input autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="School account manager" required maxLength={70} /></label>
+                <label>Find your participating school<input type="search" value={schoolSearch} onChange={(event) => setSchoolSearch(event.target.value)} placeholder="Search schools by name" /></label>
+                <label>Choose a school<select value={selectedSchoolId} onChange={(event) => setSelectedSchoolId(event.target.value)} required>
+                  <option value="">Select a school</option>
+                  {visibleSchools.map((school) => <option value={school.id} key={school.id}>{school.name}{school.nesa_code ? ` · ${school.nesa_code}` : ""}{school.is_registered ? " · Already registered" : ""}</option>)}
+                  <option value="other">Other / not listed</option>
+                </select></label>
+                {selectedSchool?.is_registered && <p className="school-registration-note">This school already has an account. Sign in with the registered school email, or contact GWIZA if you need help.</p>}
+                {selectedSchoolId === "other" && <p className="school-registration-note">GWIZA is currently onboarding the participating schools listed here. Please contact the GWIZA team to request that another school be added.</p>}
               </>
             )}
-            <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" required /></label>
-            <label>Password<div className="password-wrap"><input type={showPassword ? "text" : "password"} autoComplete={mode === "signin" ? "current-password" : "new-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
-            <button type="submit" className="primary-button auth-submit" disabled={formBusy}>
-              {formBusy ? "One moment…" : mode === "signin" ? "Sign in to your space" : "Create my account"} <ArrowRight size={17} />
+            {mode === "confirm" ? <label>Confirmation code<input inputMode="numeric" autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value)} placeholder="Enter the code from your email" required /></label> : <>
+              <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" required /></label>
+              <label>Password<div className="password-wrap"><input type={showPassword ? "text" : "password"} autoComplete={mode === "signin" ? "current-password" : "new-password"} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="At least 8 characters" minLength={8} required /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></label>
+            </>}
+            <button type="submit" className="primary-button auth-submit" disabled={formBusy || (mode === "signup" && selectedSchool?.is_registered)}>
+              {formBusy ? "One moment…" : mode === "signin" ? "Sign in to your space" : mode === "confirm" ? "Confirm school email" : "Register my school"} <ArrowRight size={17} />
             </button>
           </form>
           {(formMessage || notice) && <div className={`form-message ${formMessage.includes("ready") || formMessage.includes("Check your email") ? "success" : ""}`} role="status">{formMessage || notice}</div>}
           {!isSupabaseConfigured && <div className="setup-notice"><CircleHelp size={15} /> Add Supabase URL and anon key to <code>.env.local</code> to enable accounts and shared data.</div>}
-          {mode === "signin" && <button className="admin-link" onClick={() => { setForm({ ...form, email: "m.joseph4@isomo.rw" }); onNotice(""); }}>Administrator sign in</button>}
+          {mode === "signin" && <p className="account-access-note">{signInAudience === "student" ? "Student accounts are created by participating schools." : signInAudience === "school" ? "Schools register once using a participating school email." : "Psychologist and administrator accounts are provisioned directly by Joseph."}</p>}
           <p className="privacy-foot">Your story matters. Share only what feels right.</p>
         </div>
       </section>
@@ -408,7 +432,7 @@ function Workspace({
   onNotice: (message: string) => void;
   notice: string;
 }) {
-  const [view, setView] = useState<View>("home");
+  const [view, setView] = useState<View>(() => profile.role === "school" ? "school" : profile.role === "psychologist" ? "psychologist" : profile.role === "admin" ? "admin" : "home");
   const [mobileNav, setMobileNav] = useState(false);
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -511,13 +535,22 @@ function Workspace({
     setActiveConversation(conversation);
   }, [onNotice]);
 
-  const nav: { key: View; label: string; icon: typeof MessageCircle }[] = [
-    { key: "home", label: "Home", icon: LayoutDashboard },
-    { key: "chats", label: "Messages", icon: MessageCircle },
-    { key: "people", label: "Community", icon: Users },
-    { key: "checkin", label: "Daily check-in", icon: Heart },
-    { key: "journal", label: "My journal", icon: BookHeart },
-  ];
+  const homeView: View = profile.role === "school" ? "school" : profile.role === "psychologist" ? "psychologist" : profile.role === "admin" ? "admin" : "home";
+  const nav: { key: View; label: string; icon: typeof MessageCircle }[] = profile.role === "school"
+    ? [{ key: "school", label: "School overview", icon: LayoutDashboard }, { key: "chats", label: "Anonymous school chat", icon: MessageCircle }]
+    : profile.role === "psychologist"
+      ? [{ key: "psychologist", label: "Care workspace", icon: LayoutDashboard }, { key: "chats", label: "Messages", icon: MessageCircle }]
+      : profile.role === "admin"
+        ? [{ key: "admin", label: "System overview", icon: LayoutDashboard }, { key: "chats", label: "Messages", icon: MessageCircle }]
+        : [
+        { key: "home", label: "Home", icon: LayoutDashboard },
+        { key: "chats", label: "Messages", icon: MessageCircle },
+        { key: "people", label: "Community", icon: Users },
+        { key: "appointments", label: "Book a session", icon: CalendarDays },
+        { key: "checkin", label: "Daily check-in", icon: Heart },
+        { key: "reflection", label: "Daily reflection", icon: Sparkles },
+        { key: "journal", label: "My journal", icon: BookHeart },
+      ];
   const sectionLabel = nav.find((item) => item.key === view)?.label
     ?? (view === "admin" ? "Admin portal" : "Profile & settings");
 
@@ -525,12 +558,12 @@ function Workspace({
     <div className="app-shell">
       <header className="mobile-header">
         <button className="icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open menu"><Menu size={19} /></button>
-        <button className="mobile-brand" onClick={() => { setView("home"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
+        <button className="mobile-brand" onClick={() => { setView(homeView); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home"><img src="/gwiza-logo.png" alt="" /> GWIZA APP</button>
         <button className="icon-button" onClick={onToggleTheme} aria-label="Toggle theme">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
       </header>
       <aside className={`sidebar ${mobileNav ? "nav-open" : ""}`}>
         <div className="sidebar-brand">
-          <button className="sidebar-home" onClick={() => { setView("home"); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home">
+          <button className="sidebar-home" onClick={() => { setView(homeView); setActiveConversation(null); setMobileNav(false); }} aria-label="Return to home">
             <img src="/gwiza-logo.png" alt="" /><span>gwiza app<span className="brand-dot">.</span></span>
           </button>
           <button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={16} /></button>
@@ -557,7 +590,7 @@ function Workspace({
           </button>
           <div className="profile-card">
             <div className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</div>
-            <div className="profile-mini"><b>{profile.display_name}</b><small>{roleOptions.find((item) => item.value === profile.role)?.label ?? "Community member"}</small></div>
+            <div className="profile-mini"><b>{profile.display_name}</b><small>{roleLabel(profile.role)}</small></div>
             <button className="icon-button logout-button" onClick={() => void signOut()} title="Sign out" aria-label="Sign out"><LogOut size={16} /></button>
           </div>
         </div>
@@ -575,24 +608,460 @@ function Workspace({
             <button className="topbar-icon" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open profile and settings"><Settings size={16} /></button>
             <button className="topbar-profile" onClick={() => { setView("settings"); setActiveConversation(null); }} aria-label="Open your profile settings">
               <span className="avatar avatar-small">{profile.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials(profile.display_name)}</span>
-              <span className="topbar-profile-details"><b>{profile.display_name}</b><small>{roleOptions.find((item) => item.value === profile.role)?.label ?? "Community member"}</small></span>
+              <span className="topbar-profile-details"><b>{profile.display_name}</b><small>{roleLabel(profile.role)}</small></span>
             </button>
           </div>
         </header>
         {notice && <div className="notice-banner" role="status">{notice}<button className="icon-button" onClick={() => onNotice("")} aria-label="Dismiss"><X size={14} /></button></div>}
-        {view === "home" && <HomeDashboard profile={profile} professionals={people.filter((person) => person.role === "psychologist")} onlineIds={onlineIds} onNavigate={setView} onOpenProfessional={openPerson} />}
+        {view === "home" && profile.role === "student" && <HomeDashboard profile={profile} professionals={people.filter((person) => person.role === "psychologist")} onlineIds={onlineIds} onNavigate={setView} onOpenProfessional={openPerson} />}
         {view === "chats" && <Messages profile={profile} conversations={conversations} people={people} onlineIds={onlineIds} loading={loading} active={activeConversation} setActive={setActiveConversation} refresh={refresh} onNotice={onNotice} onOpenPerson={openPerson} />}
-        {view === "people" && <Community people={people} onlineIds={onlineIds} onOpen={openPerson} />}
-        {view === "checkin" && <CheckIn profile={profile} />}
-        {view === "journal" && <Journal profile={profile} />}
+        {view === "people" && profile.role === "student" && <Community people={people} onlineIds={onlineIds} onOpen={openPerson} />}
+        {view === "checkin" && profile.role === "student" && <CheckIn profile={profile} />}
+        {view === "reflection" && profile.role === "student" && <DailyReflection profile={profile} />}
+        {view === "journal" && profile.role === "student" && <Journal profile={profile} />}
         {view === "settings" && <SettingsPage profile={profile} session={session} />}
         {view === "admin" && profile.role === "admin" && <AdminPortal />}
+        {view === "school" && profile.role === "school" && <SchoolPortal profile={profile} onNotice={onNotice} />}
+        {view === "psychologist" && profile.role === "psychologist" && <PsychologistPortal profile={profile} onNotice={onNotice} onOpenStudent={openPerson} />}
+        {view === "appointments" && profile.role === "student" && <AppointmentsPortal profile={profile} onNotice={onNotice} />}
       </main>
     </div>
   );
 }
 
+const reflectionQuestions = [
+  "I felt rested enough to manage my day.",
+  "I could focus on the things I needed to do.",
+  "I felt connected to at least one person.",
+  "I could manage the pressure I was feeling.",
+  "I had enough energy for my usual activities.",
+  "I felt safe where I spent my time.",
+  "I could ask someone for support when I needed it.",
+  "I had a moment that felt hopeful or enjoyable.",
+  "I felt respected by the people around me.",
+  "I could take a break when I needed one.",
+];
+const reflectionOptions = ["Not today", "A little", "Some of the time", "Most of the time"];
+
+function localDateString(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function DailyReflection({ profile }: { profile: Profile }) {
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const today = localDateString();
+
+  useEffect(() => {
+    let active = true;
+    void supabase!.from("daily_reflections").select("answers").eq("student_id", profile.id).eq("reflection_date", today).maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setMessage(`Today's reflection could not be loaded: ${error.message}`);
+        else if (data?.answers && typeof data.answers === "object") setAnswers(data.answers as Record<string, number>);
+        setLoading(false);
+      });
+    return () => { active = false; };
+  }, [profile.id, today]);
+
+  async function saveReflection(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!profile.school_id) {
+      setMessage("Your school connection is missing. Please ask your school administrator to check your account.");
+      return;
+    }
+    if (Object.keys(answers).length !== reflectionQuestions.length) {
+      setMessage("Choose one response for each prompt before saving.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    const { error } = await supabase!.from("daily_reflections").upsert({
+      student_id: profile.id,
+      school_id: profile.school_id,
+      reflection_date: today,
+      answers,
+    }, { onConflict: "student_id,reflection_date" });
+    if (error) setMessage(`Your reflection was not saved: ${error.message}`);
+    else setMessage("Your private reflection is saved. Thank you for taking a moment for yourself.");
+    setBusy(false);
+  }
+
+  return <section className="content-page reflection-page">
+    <div className="page-heading"><div><span className="eyebrow">A PRIVATE DAILY PAUSE</span><h1>How has today felt?<span className="heading-period">.</span></h1><p>Choose what feels closest. These prompts are for reflection, not a diagnosis or a test.</p></div><div className="page-heading-art"><Sparkles size={23} /></div></div>
+    <div className="reflection-safety"><ShieldCheck size={16} /><span>Your answers are private to you. Your school only receives anonymous, combined patterns when the group is large enough; no individual answers or notes are shared.</span></div>
+    <form className="reflection-list" onSubmit={(event) => void saveReflection(event)}>
+      {reflectionQuestions.map((question, index) => <fieldset className="reflection-question" key={question}>
+        <legend><span>{String(index + 1).padStart(2, "0")}</span>{question}</legend>
+        <div className="reflection-options">{reflectionOptions.map((option, value) => <label key={option} className={answers[String(index)] === value ? "selected" : ""}>
+          <input type="radio" name={`reflection-${index}`} checked={answers[String(index)] === value} onChange={() => setAnswers((current) => ({ ...current, [String(index)]: value }))} />
+          <span>{option}</span>
+        </label>)}</div>
+      </fieldset>)}
+      <div className="reflection-submit"><div><b>No total score is calculated.</b><small>If any answer brings up something difficult, you can speak with someone you trust or request support from a GWIZA psychologist.</small></div><button className="primary-button" disabled={busy || loading}>{busy ? "Saving…" : "Save today's reflection"} <ArrowRight size={15} /></button></div>
+      {message && <p className="inline-feedback" role="status">{message}</p>}
+    </form>
+    <div className="support-reminder"><Heart size={15} /> If you are in immediate danger or feel unable to stay safe, contact a trusted adult or local emergency support now.</div>
+  </section>;
+}
+
 type DashboardCheckin = { score: number; created_at: string };
+
+type SchoolMetrics = Record<string, number>;
+
+function authenticatedFetch(path: string, body: Record<string, unknown>) {
+  return supabase!.auth.getSession().then(({ data, error }) => {
+    if (error) throw error;
+    if (!data.session?.access_token) throw new Error("Sign in again before continuing.");
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session.access_token}` },
+      body: JSON.stringify(body),
+    });
+  });
+}
+
+function SchoolPortal({ profile, onNotice }: { profile: Profile; onNotice: (message: string) => void }) {
+  const [students, setStudents] = useState<Profile[]>([]);
+  const [metrics, setMetrics] = useState<SchoolMetrics>({});
+  const [moods, setMoods] = useState<{ score: number; response_count: number | null }[]>([]);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+
+  const load = useCallback(async () => {
+    if (!profile.school_id) return;
+    const [studentResult, metricsResult, moodResult] = await Promise.all([
+      supabase!.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").eq("school_id", profile.school_id).eq("role", "student").order("display_name"),
+      supabase!.rpc("school_dashboard_metrics", { days_back: 30 }),
+      supabase!.rpc("school_mood_distribution", { days_back: 30 }),
+    ]);
+    if (studentResult.error) onNotice(`Student roster could not be loaded: ${studentResult.error.message}`);
+    else setStudents((studentResult.data ?? []) as Profile[]);
+    if (metricsResult.error) onNotice(`School analytics could not be loaded: ${metricsResult.error.message}`);
+    else setMetrics(Object.fromEntries((metricsResult.data ?? []).map((item: { metric: string; value: number }) => [item.metric, Number(item.value)])));
+    if (moodResult.error) onNotice(`Anonymous mood summary could not be loaded: ${moodResult.error.message}`);
+    else setMoods((moodResult.data ?? []) as typeof moods);
+  }, [onNotice, profile.school_id]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const channel = supabase!.channel(`school-dashboard-${profile.school_id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles", filter: `school_id=eq.${profile.school_id}` }, () => { if (active) void load(); })
+      .subscribe();
+    const fallback = window.setInterval(() => { if (active) void load(); }, 30000);
+    return () => { active = false; window.clearInterval(fallback); void supabase!.removeChannel(channel); };
+  }, [load, profile.school_id]);
+  const filtered = students.filter((student) => `${student.display_name} ${student.school ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const moodTotal = moods.reduce((total, item) => total + (item.response_count ?? 0), 0);
+
+  async function createStudent(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const response = await authenticatedFetch("/api/school/create-student", { displayName: name.trim(), email: email.trim(), password });
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(result?.error ?? "The student account could not be created.");
+      setName(""); setEmail(""); setPassword("");
+      onNotice("Student account created. Share the email and temporary password with the student privately.");
+      await load();
+    } catch (error) {
+      onNotice(`Student account creation failed: ${getErrorMessage(error)}`);
+    } finally { setBusy(false); }
+  }
+
+  async function deleteStudent(student: Profile) {
+    setBusy(true);
+    try {
+      const response = await authenticatedFetch("/api/school/delete-student", { userId: student.id });
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(result?.error ?? "The student account could not be deleted.");
+      onNotice(`${student.display_name}'s account and associated data were permanently deleted.`);
+      await load();
+    } catch (error) {
+      onNotice(`Student deletion failed: ${getErrorMessage(error)}`);
+    } finally { setBusy(false); }
+  }
+
+  const colors = ["#2583d8", "#33ae83", "#aa72df", "#ec9c42", "#e36c83"];
+  return <section className="content-page school-page">
+    <div className="page-heading"><div><span className="eyebrow"><ShieldCheck size={13} /> PARTICIPATING SCHOOL</span><h1>{profile.school || "School overview"}<span className="heading-period">.</span></h1><p>Student wellbeing trends and account management for your school.</p></div><button className="soft-button print-button" onClick={() => window.print()}><FileDown size={15} /> Print report</button></div>
+    <div className="school-metrics">
+      <article><span>STUDENTS</span><b>{students.length}</b><small>Active student accounts</small></article>
+      <article><span>CHECK-INS</span><b>{metrics.checkins ?? 0}</b><small>Past 30 days</small></article>
+      <article><span>CARE REQUESTS</span><b>{metrics.appointments ?? 0}</b><small>Requested or completed</small></article>
+      <article><span>DAILY REFLECTIONS</span><b>{metrics.reflections ?? 0}</b><small>Past 30 days</small></article>
+    </div>
+    <div className="school-dashboard-grid">
+      <section className="admin-card school-chart-card"><div className="admin-card-heading"><div><span className="eyebrow">ANONYMOUS · LAST 30 DAYS</span><h2>Student mood check-ins</h2></div><div className="settings-icon"><Activity size={17} /></div></div>
+        <p>Small groups are hidden to protect student privacy. This is a self-reported mood pulse, not a clinical measure.</p>
+        <div className="school-mood-chart" aria-label="Aggregated school mood check-ins">
+          {moods.map((item, index) => <div className="school-mood-column" key={item.score}><div className="school-mood-track"><span style={{ height: `${item.response_count ? Math.max(8, item.response_count / Math.max(moodTotal, 1) * 100) : 0}%`, background: colors[index] }} /></div><b>{item.response_count ?? "—"}</b><small>{["Heavy", "Low", "In-between", "Pretty good", "Good"][index]}</small></div>)}
+        </div>
+        <div className="report-disclaimer"><ShieldCheck size={14} /> Individual reflections, check-ins, notes, and student-level results are never displayed here.</div>
+      </section>
+      <section className="admin-card school-create-card"><div className="admin-card-heading"><div><span className="eyebrow">ACCOUNT MANAGEMENT</span><h2>Add a student</h2></div><div className="settings-icon"><Plus size={17} /></div></div>
+        <p>Create a student account using their name, email and a temporary password. Give the login details to them privately.</p>
+        <form className="invite-form" onSubmit={(event) => void createStudent(event)}>
+          <label>Student full name<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={70} /></label>
+          <label>Student email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+          <label>Temporary password<input value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} maxLength={256} required /></label>
+          <small>Use a unique temporary password of at least 8 characters. Students can change it in settings.</small>
+          <button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create student account"} <Plus size={15} /></button>
+        </form>
+      </section>
+    </div>
+    <section className="admin-card member-admin"><div className="admin-card-heading"><div><span className="eyebrow">YOUR SCHOOL</span><h2>Student accounts</h2></div><span className="members-count">{students.length} students</span></div>
+      <label className="member-search">Search students<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Student name" /></label>
+      <div className="member-table">{filtered.map((student) => <div className="member-table-row" key={student.id}><span className="avatar avatar-mini">{initials(student.display_name)}</span><div><b>{student.display_name}</b><small>{student.school || profile.school}</small></div><button className="soft-button danger-action member-delete" disabled={busy} onClick={() => setConfirmation({ title: "Permanently delete this student?", message: `${student.display_name}'s login, journal, check-ins, reflections and messages will be permanently deleted.`, confirmLabel: "Delete permanently", onConfirm: () => void deleteStudent(student) })}><Trash2 size={12} /> Delete</button></div>)}{!filtered.length && <p className="member-more">No student accounts match this search.</p>}</div>
+    </section>
+    <AdminGroupManager profiles={students} onNotice={onNotice} />
+    <p className="admin-footnote"><MessageCircle size={13} /> Each student is automatically added to this school's anonymous student chat. Members appear there under anonymous aliases.</p>
+    <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
+  </section>;
+}
+
+type CareAppointment = {
+  id: string;
+  slot_id: string;
+  student_id: string;
+  psychologist_id: string;
+  status: "requested" | "confirmed" | "declined" | "cancelled" | "completed";
+  student_message: string | null;
+  meeting_url: string | null;
+  conversation_id: string | null;
+  created_at: string;
+};
+type AvailabilitySlot = { id: string; psychologist_id: string; starts_at: string; ends_at: string; is_open: boolean };
+type PaymentRecord = { id: string; period_start: string; period_end: string; amount: number; currency: string; status: string };
+
+function formatSessionDate(value: string) {
+  return new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+
+function PsychologistPortal({ profile, onNotice, onOpenStudent }: {
+  profile: Profile;
+  onNotice: (message: string) => void;
+  onOpenStudent: (person: Profile) => void;
+}) {
+  const [appointments, setAppointments] = useState<CareAppointment[]>([]);
+  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  const [students, setStudents] = useState<Map<string, Profile>>(new Map());
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [startTime, setStartTime] = useState("");
+  const [duration, setDuration] = useState("30");
+  const [meetingLinks, setMeetingLinks] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const [appointmentResult, slotResult, paymentResult] = await Promise.all([
+      supabase!.from("care_appointments").select("id,slot_id,student_id,psychologist_id,status,student_message,meeting_url,conversation_id,created_at").eq("psychologist_id", profile.id).order("created_at", { ascending: false }).limit(100),
+      supabase!.from("psychologist_availability").select("id,psychologist_id,starts_at,ends_at,is_open").eq("psychologist_id", profile.id).gt("starts_at", new Date().toISOString()).order("starts_at").limit(100),
+      supabase!.from("psychologist_payments").select("id,period_start,period_end,amount,currency,status").eq("psychologist_id", profile.id).order("period_start", { ascending: false }).limit(12),
+    ]);
+    if (appointmentResult.error) onNotice(`Session requests could not be loaded: ${appointmentResult.error.message}`);
+    else {
+      const rows = (appointmentResult.data ?? []) as CareAppointment[];
+      setAppointments(rows);
+      const studentIds = [...new Set(rows.map((item) => item.student_id))];
+      if (studentIds.length) {
+        const { data, error } = await supabase!.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").in("id", studentIds);
+        if (error) onNotice(`Student details could not be loaded: ${error.message}`);
+        else setStudents(new Map(((data ?? []) as Profile[]).map((student) => [student.id, student])));
+      } else setStudents(new Map());
+    }
+    if (slotResult.error) onNotice(`Availability could not be loaded: ${slotResult.error.message}`);
+    else setSlots((slotResult.data ?? []) as AvailabilitySlot[]);
+    if (paymentResult.error) onNotice(`Payment history could not be loaded: ${paymentResult.error.message}`);
+    else setPayments((paymentResult.data ?? []) as PaymentRecord[]);
+  }, [onNotice, profile.id]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const channel = supabase!.channel(`psychologist-care-${profile.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "care_appointments", filter: `psychologist_id=eq.${profile.id}` }, () => { if (active) void load(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "psychologist_availability", filter: `psychologist_id=eq.${profile.id}` }, () => { if (active) void load(); })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) onNotice("Live appointment updates are temporarily unavailable; the workspace will keep checking.");
+      });
+    const fallback = window.setInterval(() => { if (active) void load(); }, 30000);
+    return () => { active = false; window.clearInterval(fallback); void supabase!.removeChannel(channel); };
+  }, [load, onNotice, profile.id]);
+  const requests = appointments.filter((item) => item.status === "requested");
+  const completed = appointments.filter((item) => item.status === "completed").length;
+  const confirmed = appointments.filter((item) => item.status === "confirmed").length;
+
+  async function addSlot(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const start = new Date(startTime);
+    const end = new Date(start.getTime() + Number(duration) * 60_000);
+    if (!Number.isFinite(start.getTime()) || start <= new Date()) {
+      onNotice("Choose a future time for this availability slot.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase!.from("psychologist_availability").insert({
+      psychologist_id: profile.id, starts_at: start.toISOString(), ends_at: end.toISOString(), is_open: true,
+    });
+    if (error) onNotice(`Availability could not be saved: ${error.message}`);
+    else { setStartTime(""); onNotice("New session availability is published for students."); await load(); }
+    setBusy(false);
+  }
+
+  async function updateAppointment(item: CareAppointment, status: CareAppointment["status"]) {
+    setBusy(true);
+    const link = meetingLinks[item.id]?.trim() || item.meeting_url;
+    if (link) {
+      try {
+        const parsed = new URL(link);
+        if (parsed.protocol !== "https:") throw new Error();
+      } catch {
+        onNotice("Enter a full HTTPS Google Meet or video-call link.");
+        setBusy(false);
+        return;
+      }
+    }
+    const { error } = await supabase!.from("care_appointments").update({ status, meeting_url: link }).eq("id", item.id);
+    if (error) onNotice(`Session request could not be updated: ${error.message}`);
+    else { onNotice(`Session request ${status}.`); await load(); }
+    setBusy(false);
+  }
+
+  async function closeSlot(slot: AvailabilitySlot) {
+    setBusy(true);
+    const { error } = await supabase!.from("psychologist_availability").update({ is_open: false }).eq("id", slot.id);
+    if (error) onNotice(`Availability could not be removed: ${error.message}`);
+    else await load();
+    setBusy(false);
+  }
+
+  const activeCount = Math.max(requests.length + confirmed + completed, 1);
+  return <section className="content-page psychologist-page">
+    <div className="page-heading"><div><span className="eyebrow"><ShieldCheck size={13} /> VERIFIED PSYCHOLOGIST</span><h1>Your care workspace<span className="heading-period">.</span></h1><p>Manage session requests, publish availability and review your practice activity.</p></div></div>
+    <div className="school-metrics psych-metrics">
+      <article><span>NEW REQUESTS</span><b>{requests.length}</b><small>Awaiting your response</small></article>
+      <article><span>UPCOMING SESSIONS</span><b>{confirmed}</b><small>Confirmed appointments</small></article>
+      <article><span>SESSIONS COMPLETED</span><b>{completed}</b><small>Recorded in GWIZA</small></article>
+      <article><span>OPEN TIME SLOTS</span><b>{slots.filter((slot) => slot.is_open).length}</b><small>Available for booking</small></article>
+    </div>
+    <div className="school-dashboard-grid">
+      <section className="admin-card"><div className="admin-card-heading"><div><span className="eyebrow">SCHEDULE</span><h2>Publish availability</h2></div><div className="settings-icon"><CalendarDays size={17} /></div></div>
+        <p>Set a date and time students can request. Times are shown in your local timezone.</p>
+        <form className="invite-form" onSubmit={(event) => void addSlot(event)}>
+          <label>Start time<input type="datetime-local" value={startTime} onChange={(event) => setStartTime(event.target.value)} required /></label>
+          <label>Session length<select value={duration} onChange={(event) => setDuration(event.target.value)}><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label>
+          <button className="primary-button" disabled={busy}>Publish time slot <Plus size={15} /></button>
+        </form>
+        <div className="psych-slot-list">{slots.map((slot) => <div className="invite-row" key={slot.id}><div><b>{formatSessionDate(slot.starts_at)}</b><small>{Math.round((new Date(slot.ends_at).getTime() - new Date(slot.starts_at).getTime()) / 60_000)} minutes · {slot.is_open ? "Open" : "Closed"}</small></div>{slot.is_open && <button className="soft-button danger-action" disabled={busy} onClick={() => void closeSlot(slot)}>Remove</button>}</div>)}{!slots.length && <div className="subtle-empty">No future availability published yet.</div>}</div>
+      </section>
+      <section className="admin-card"><div className="admin-card-heading"><div><span className="eyebrow">PRACTICE ANALYTICS</span><h2>Session activity</h2></div><div className="settings-icon"><Activity size={17} /></div></div>
+        <div className="psych-horizontal-chart">
+          {[["Requests", requests.length, "#e29c3e"], ["Confirmed", confirmed, "#328dd3"], ["Completed", completed, "#39ae7d"]].map(([label, value, color]) => <div className="psych-chart-row" key={label as string}><span>{label}</span><div><i style={{ width: `${Number(value) / activeCount * 100}%`, background: color as string }} /></div><b>{value}</b></div>)}
+        </div>
+        <p className="chart-footnote">Shows recorded appointments in GWIZA only. Discuss any workload or wellbeing concerns with your supervisor.</p>
+        <div className="psych-payments"><span className="eyebrow">RECENT MONTHLY PAYMENTS</span>{payments.slice(0, 4).map((payment) => <div className="psych-payment-row" key={payment.id}><div><b>{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(new Date(`${payment.period_start}T00:00:00`))}</b><small>{payment.status === "paid" ? "Paid" : payment.status === "on_hold" ? "On hold" : "Pending"}</small></div><strong>{payment.currency} {Number(payment.amount).toLocaleString()}</strong></div>)}{!payments.length && <p className="subtle-empty">Your payment records will appear here after the administrator adds them.</p>}</div>
+      </section>
+    </div>
+    <section className="admin-card psych-requests"><div className="admin-card-heading"><div><span className="eyebrow">STUDENT CARE</span><h2>Session requests</h2></div><span className="members-count">{requests.length} new</span></div>
+      {appointments.map((item) => {
+        const slot = slots.find((value) => value.id === item.slot_id);
+        const student = students.get(item.student_id);
+        return <article className="psych-request-row" key={item.id}>
+          <div className="psych-request-copy"><span className={`appointment-status status-${item.status}`}>{item.status}</span><h3>{student?.display_name || "Student"}</h3><span>{slot ? formatSessionDate(slot.starts_at) : "Scheduled session"}</span>{item.student_message && <p>{item.student_message}</p>}</div>
+          <div className="psych-request-actions">
+            {item.conversation_id && student && <button className="soft-button" onClick={() => onOpenStudent(student)}><MessageCircle size={13} /> Chat</button>}
+            {(item.status === "requested" || item.status === "confirmed") && <input type="url" aria-label="Google Meet or video call link" placeholder="Google Meet link (optional)" value={meetingLinks[item.id] ?? item.meeting_url ?? ""} onChange={(event) => setMeetingLinks((current) => ({ ...current, [item.id]: event.target.value }))} />}
+            {item.status === "requested" && <><button className="primary-button" disabled={busy} onClick={() => void updateAppointment(item, "confirmed")}>Accept</button><button className="soft-button danger-action" disabled={busy} onClick={() => void updateAppointment(item, "declined")}>Decline</button></>}
+            {item.status === "confirmed" && <button className="soft-button" disabled={busy} onClick={() => void updateAppointment(item, "completed")}>Mark complete</button>}
+          </div>
+        </article>;
+      })}
+      {!appointments.length && <div className="subtle-empty">No session requests yet. Publish availability so students can book a time.</div>}
+    </section>
+    <p className="admin-footnote"><ShieldCheck size={13} /> Google Meet is opened through a secure link you provide. Automatic Google Calendar/Meet account integration requires a separate Google OAuth setup and is not enabled by this version.</p>
+  </section>;
+}
+
+function AppointmentsPortal({ profile, onNotice }: { profile: Profile; onNotice: (message: string) => void }) {
+  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  const [psychologists, setPsychologists] = useState<Map<string, Profile>>(new Map());
+  const [appointments, setAppointments] = useState<CareAppointment[]>([]);
+  const [messageBySlot, setMessageBySlot] = useState<Record<string, string>>({});
+  const [busySlot, setBusySlot] = useState("");
+
+  const load = useCallback(async () => {
+    const [slotResult, appointmentResult] = await Promise.all([
+      supabase!.from("psychologist_availability").select("id,psychologist_id,starts_at,ends_at,is_open").eq("is_open", true).gt("starts_at", new Date().toISOString()).order("starts_at").limit(100),
+      supabase!.from("care_appointments").select("id,slot_id,student_id,psychologist_id,status,student_message,meeting_url,conversation_id,created_at").eq("student_id", profile.id).order("created_at", { ascending: false }).limit(50),
+    ]);
+    if (slotResult.error) onNotice(`Available session times could not be loaded: ${slotResult.error.message}`);
+    else {
+      const rows = (slotResult.data ?? []) as AvailabilitySlot[];
+      setSlots(rows);
+      const ids = [...new Set(rows.map((slot) => slot.psychologist_id))];
+      if (ids.length) {
+        const { data, error } = await supabase!.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").in("id", ids);
+        if (error) onNotice(`Psychologist details could not be loaded: ${error.message}`);
+        else setPsychologists(new Map(((data ?? []) as Profile[]).map((person) => [person.id, person])));
+      } else setPsychologists(new Map());
+    }
+    if (appointmentResult.error) onNotice(`Your appointments could not be loaded: ${appointmentResult.error.message}`);
+    else setAppointments((appointmentResult.data ?? []) as CareAppointment[]);
+  }, [onNotice, profile.id]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    const channel = supabase!.channel(`student-appointments-${profile.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "care_appointments", filter: `student_id=eq.${profile.id}` }, () => { if (active) void load(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "psychologist_availability" }, () => { if (active) void load(); })
+      .subscribe();
+    const fallback = window.setInterval(() => { if (active) void load(); }, 45000);
+    return () => { active = false; window.clearInterval(fallback); void supabase!.removeChannel(channel); };
+  }, [load, profile.id]);
+
+  async function book(slot: AvailabilitySlot) {
+    setBusySlot(slot.id);
+    const { error } = await supabase!.rpc("book_psychologist_session", {
+      target_slot_id: slot.id,
+      request_message: messageBySlot[slot.id]?.trim() || null,
+    });
+    if (error) onNotice(`Session request could not be sent: ${error.message}`);
+    else { onNotice("Your session request is sent. The psychologist will respond in GWIZA."); setMessageBySlot((current) => ({ ...current, [slot.id]: "" })); await load(); }
+    setBusySlot("");
+  }
+
+  return <section className="content-page appointments-page">
+    <div className="page-heading"><div><span className="eyebrow"><CalendarDays size={13} /> PROFESSIONAL SUPPORT</span><h1>Book a session<span className="heading-period">.</span></h1><p>Choose a time a verified psychologist has made available. Your request is private.</p></div></div>
+    <div className="appointments-layout">
+      <section className="admin-card"><div className="admin-card-heading"><div><span className="eyebrow">AVAILABLE TIMES</span><h2>Choose a time</h2></div></div>
+        <div className="appointment-slots">{slots.map((slot) => {
+          const psychologist = psychologists.get(slot.psychologist_id);
+          return <article className="appointment-slot" key={slot.id}>
+            <div className="appointment-slot-date"><CalendarDays size={17} /><span>{formatSessionDate(slot.starts_at)}</span></div>
+            <b>{psychologist?.display_name || "Verified psychologist"}</b><small>{psychologist?.school || "GWIZA psychologist"} · {Math.round((new Date(slot.ends_at).getTime() - new Date(slot.starts_at).getTime()) / 60_000)} min</small>
+            <label>Optional note for the psychologist<textarea value={messageBySlot[slot.id] ?? ""} onChange={(event) => setMessageBySlot((current) => ({ ...current, [slot.id]: event.target.value }))} maxLength={1000} rows={2} placeholder="Share what would help prepare for the session." /></label>
+            <button className="primary-button" disabled={busySlot !== ""} onClick={() => void book(slot)}>{busySlot === slot.id ? "Sending request…" : "Request this time"} <ArrowRight size={14} /></button>
+          </article>;
+        })}{!slots.length && <div className="subtle-empty">No open times are listed at the moment. Check back later or reach out to a trusted adult for support.</div>}</div>
+      </section>
+      <section className="admin-card"><div className="admin-card-heading"><div><span className="eyebrow">YOUR REQUESTS</span><h2>Session updates</h2></div></div>
+        <div className="appointment-history">{appointments.map((item) => {
+          const slot = slots.find((value) => value.id === item.slot_id);
+          return <article className="appointment-history-row" key={item.id}><div><span className={`appointment-status status-${item.status}`}>{item.status}</span><b>{slot ? formatSessionDate(slot.starts_at) : "Requested time"}</b></div>{item.meeting_url && item.status === "confirmed" && <a className="soft-button" href={item.meeting_url} target="_blank" rel="noreferrer">Open video session <ArrowRight size={13} /></a>}</article>;
+        })}{!appointments.length && <p className="subtle-empty">Requests and confirmations will appear here.</p>}</div>
+        <p className="chart-footnote">You can message the psychologist from Messages. A Google Meet link appears here if the psychologist adds one.</p>
+      </section>
+    </div>
+    <div className="support-reminder"><Heart size={15} /> A session request is not an emergency service. If you feel unsafe or need urgent help, contact a trusted adult or local emergency services.</div>
+  </section>;
+}
 
 function HomeDashboard({ profile, professionals, onlineIds, onNavigate, onOpenProfessional }: {
   profile: Profile;
@@ -1372,7 +1841,7 @@ function Community({ people, onlineIds, onOpen }: { people: Profile[]; onlineIds
       <div className="community-grid">{psychologists.map((person) => personCard(person, true))}{!psychologists.length && <div className="subtle-empty">{query ? "No verified psychologist matched that search." : "No verified psychologists are currently listed."}</div>}</div>
     </section>
     <section className="community-directory-section community-peer-section">
-      <div className="community-directory-heading"><div><span className="eyebrow">PEER COMMUNITY</span><h2>Community members</h2><p>Connect with students, teachers, parents, and other members.</p></div><span>{members.length}</span></div>
+      <div className="community-directory-heading"><div><span className="eyebrow">PEER COMMUNITY</span><h2>Community members</h2><p>Connect with students and the trusted professionals supporting your school.</p></div><span>{members.length}</span></div>
       <div className="community-grid">{members.map((person) => personCard(person, false))}{!members.length && <div className="subtle-empty">{query ? "No community members matched that search." : "No community members are listed yet."}</div>}</div>
     </section>
     <div className="wellbeing-callout"><Heart size={16} /><span>Kindness and listening go a long way. You are in charge of what you share.</span></div>
@@ -1667,10 +2136,13 @@ function SettingsPage({ profile, session }: { profile: Profile; session: Session
 }
 
 function AdminPortal() {
-  const [invitations, setInvitations] = useState<{ id: string; code: string; label: string; used_at: string | null; created_at: string }[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [schools, setSchools] = useState<{ id: string; name: string; nesa_code: string | null; registered_user_id: string | null }[]>([]);
+  const [systemMetrics, setSystemMetrics] = useState<SchoolMetrics>({});
+  const [sessionStatuses, setSessionStatuses] = useState<Record<string, number>>({});
   const [memberSearch, setMemberSearch] = useState("");
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [deletingSchoolId, setDeletingSchoolId] = useState<string | null>(null);
   const [moods, setMoods] = useState<{
     school: string;
     checkin_count: number | null;
@@ -1681,15 +2153,19 @@ function AdminPortal() {
     score_4: number | null;
     score_5: number | null;
   }[]>([]);
-  const [label, setLabel] = useState("");
-  const [email, setEmail] = useState("");
+  const [psychologistName, setPsychologistName] = useState("");
+  const [psychologistEmail, setPsychologistEmail] = useState("");
+  const [psychologistPassword, setPsychologistPassword] = useState("");
+  const [paymentPsychologistId, setPaymentPsychologistId] = useState("");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentPeriod, setPaymentPeriod] = useState(localDateString().slice(0, 7));
   const [filterSchool, setFilterSchool] = useState("all");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [period, setPeriod] = useState(30);
   const [report, setReport] = useState(false);
-  const schools = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
+  const moodSchoolNames = useMemo(() => moods.map((item) => item.school).sort(), [moods]);
   const filteredMoods = useMemo(() => moods.filter((item) => filterSchool === "all" || item.school === filterSchool), [moods, filterSchool]);
   const filteredProfiles = useMemo(() => {
     const query = memberSearch.trim().toLowerCase();
@@ -1714,17 +2190,25 @@ function AdminPortal() {
     : "conic-gradient(var(--line) 0deg 360deg)";
   const load = useCallback(async () => {
     try {
-      const [{ data: inviteData, error: inviteError }, { data: profileData, error: profileError }, { data: moodData, error: moodError }] = await Promise.all([
-        supabase!.from("psychologist_invites").select("id,code,label,used_at,created_at").order("created_at", { ascending: false }),
-        supabase!.from("profiles").select("id,display_name,role,school,avatar_url,created_at").order("created_at", { ascending: false }).limit(1000),
+      const [{ data: profileData, error: profileError }, { data: moodData, error: moodError }, { data: schoolData, error: schoolError }, { data: metricsData, error: metricsError }, { data: sessionData, error: sessionError }] = await Promise.all([
+        supabase!.from("profiles").select("id,display_name,role,school,school_id,avatar_url,created_at").order("created_at", { ascending: false }).limit(1000),
         supabase!.rpc("admin_school_mood_summary", { days_back: period }),
+        supabase!.from("schools").select("id,name,nesa_code,registered_user_id").order("name"),
+        supabase!.rpc("school_dashboard_metrics", { days_back: period }),
+        supabase!.from("care_appointments").select("status"),
       ]);
-      if (inviteError) setMessage(inviteError.message);
-      else setInvitations((inviteData ?? []) as typeof invitations);
       if (profileError) setMessage(profileError.message);
       else setProfiles((profileData ?? []) as Profile[]);
       if (moodError) setMessage(moodError.message);
       else setMoods((moodData ?? []) as typeof moods);
+      if (schoolError) setMessage(schoolError.message);
+      else setSchools((schoolData ?? []) as typeof schools);
+      if (metricsError) setMessage(metricsError.message);
+      else setSystemMetrics(Object.fromEntries((metricsData ?? []).map((item: { metric: string; value: number }) => [item.metric, Number(item.value)])));
+      if (sessionError) setMessage(sessionError.message);
+      else setSessionStatuses(Object.fromEntries(["requested", "confirmed", "completed", "declined"].map((status) => [
+        status, (sessionData ?? []).filter((item: { status: string }) => item.status === status).length,
+      ])));
     } catch (error) {
       setMessage(`Administrator data could not be refreshed: ${getErrorMessage(error)}`);
     }
@@ -1734,7 +2218,7 @@ function AdminPortal() {
     let active = true;
     const channel = supabase!.channel("admin-live-updates")
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, () => { if (active) void load(); })
-      .on("postgres_changes", { event: "*", schema: "public", table: "psychologist_invites" }, () => { if (active) void load(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "schools" }, () => { if (active) void load(); })
       .subscribe((status) => {
         if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
           setMessage("Live administrator updates are temporarily unavailable; reports will refresh periodically.");
@@ -1747,40 +2231,27 @@ function AdminPortal() {
       void supabase!.removeChannel(channel);
     };
   }, [load]);
-  async function createInvite(event: React.FormEvent<HTMLFormElement>) {
+  async function createPsychologist(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    const code = `GWIZA-${crypto.randomUUID().replace(/-/g, "").toUpperCase()}`;
-    const { error } = await supabase!.from("psychologist_invites").insert({ code, label: label.trim() || "Psychologist", recipient_email: email.trim().toLowerCase() || null });
-    if (error) setMessage(error.message);
-    else { setLabel(""); setEmail(""); setMessage(`Invitation created: ${code}. Share it securely with the named psychologist.`); await load(); }
-    setBusy(false);
-  }
-  async function revokeInvite(inviteId: string) {
-    const { error } = await supabase!.from("psychologist_invites").delete().eq("id", inviteId);
-    if (error) setMessage(error.message);
-    else await load();
-  }
-  async function changeRole(person: Profile, role: AppRole) {
-    const { error } = await supabase!.from("profiles").update({ role }).eq("id", person.id);
-    if (error) setMessage(error.message);
-    else await load();
+    try {
+      const response = await authenticatedFetch("/api/admin/create-psychologist", {
+        displayName: psychologistName.trim(), email: psychologistEmail.trim(), password: psychologistPassword,
+      });
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(result?.error ?? "The psychologist account could not be created.");
+      setPsychologistName(""); setPsychologistEmail(""); setPsychologistPassword("");
+      setMessage("Psychologist account created. Give the login details to them privately; they can update their profile and password after signing in.");
+      await load();
+    } catch (error) {
+      setMessage(`Psychologist account creation failed: ${getErrorMessage(error)}`);
+    } finally { setBusy(false); }
   }
   async function deleteUser(person: Profile) {
     setDeletingUserId(person.id);
     setMessage("");
     try {
-      const { data: { session: currentSession }, error: sessionError } = await supabase!.auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!currentSession?.access_token) throw new Error("Sign in again before deleting an account.");
-      const response = await fetch("/api/admin/delete-user", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${currentSession.access_token}`,
-        },
-        body: JSON.stringify({ userId: person.id }),
-      });
+      const response = await authenticatedFetch("/api/admin/delete-user", { userId: person.id });
       const result = await response.json().catch(() => null) as { error?: string } | null;
       if (!response.ok) throw new Error(result?.error ?? "The account could not be permanently deleted.");
       setMessage(`${person.display_name} and their account data were permanently deleted.`);
@@ -1790,6 +2261,38 @@ function AdminPortal() {
     } finally {
       setDeletingUserId(null);
     }
+  }
+  async function deleteSchool(school: typeof schools[number]) {
+    setDeletingSchoolId(school.id);
+    try {
+      const response = await authenticatedFetch("/api/admin/delete-school", { schoolId: school.id });
+      const result = await response.json().catch(() => null) as { error?: string; deletedAccounts?: number } | null;
+      if (!response.ok) throw new Error(result?.error ?? "The school could not be deleted.");
+      setMessage(`${school.name} and ${result?.deletedAccounts ?? 0} associated account(s) were permanently deleted.`);
+      await load();
+    } catch (error) {
+      setMessage(`School deletion failed: ${getErrorMessage(error)}`);
+    } finally { setDeletingSchoolId(null); }
+  }
+  async function addPayment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!paymentPsychologistId || !paymentAmount || !paymentPeriod) return;
+    setBusy(true);
+    const [year, month] = paymentPeriod.split("-").map(Number);
+    const periodStart = `${paymentPeriod}-01`;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const periodEnd = `${paymentPeriod}-${String(lastDay).padStart(2, "0")}`;
+    const { error } = await supabase!.from("psychologist_payments").insert({
+      psychologist_id: paymentPsychologistId,
+      period_start: periodStart,
+      period_end: periodEnd,
+      amount: Number(paymentAmount),
+      currency: "RWF",
+      status: "pending",
+    });
+    if (error) setMessage(`Payment record could not be created: ${error.message}`);
+    else { setPaymentAmount(""); setMessage("Monthly payment record added."); }
+    setBusy(false);
   }
   function printReport() {
     setReport(true);
@@ -1803,10 +2306,13 @@ function AdminPortal() {
       </div>
       {message && <div className="form-message success" role="status">{message}</div>}
       <div className="admin-metrics">
-        <article><span>COMMUNITY MEMBERS</span><b>{profiles.length}</b><small>Registered accounts</small></article>
+        <article><span>PARTICIPATING SCHOOLS</span><b>{schools.length}</b><small>{schools.filter((school) => school.registered_user_id).length} registered</small></article>
         <article><span>PSYCHOLOGISTS</span><b>{profiles.filter((person) => person.role === "psychologist").length}</b><small>Verified practitioners</small></article>
+        <article><span>STUDENTS</span><b>{profiles.filter((person) => person.role === "student").length}</b><small>School-created accounts</small></article>
+        <article><span>SESSION REQUESTS</span><b>{systemMetrics.appointments ?? 0}</b><small>{sessionStatuses.requested ?? 0} waiting · {sessionStatuses.completed ?? 0} completed</small></article>
+        <article><span>DAILY REFLECTIONS</span><b>{systemMetrics.reflections ?? 0}</b><small>Past {period} days</small></article>
         <article><span>REPORTED CHECK-INS</span><b>{checkinCount}</b><small>Privacy suppression applied</small></article>
-        <article><span>AVERAGE MOOD</span><b>{checkinCount ? `${average.toFixed(1)} / 5` : "—"}</b><small>Reported responses only</small></article>
+        <article><span>AVERAGE MOOD</span><b>{checkinCount && Number.isFinite(average) ? `${average.toFixed(1)} / 5` : "—"}</b><small>Reported responses only</small></article>
       </div>
       <div className="admin-grid">
         <section className="admin-card report-card">
@@ -1814,7 +2320,7 @@ function AdminPortal() {
             <div><span className="eyebrow">WELLBEING OVERVIEW</span><h2>Student check-ins</h2></div>
             <div className="report-controls">
               <select aria-label="Report period" value={period} onChange={(event) => setPeriod(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>
-              <select aria-label="Filter by school" value={filterSchool} onChange={(event) => setFilterSchool(event.target.value)}><option value="all">All schools</option>{schools.map((school) => <option key={school} value={school}>{school}</option>)}</select>
+              <select aria-label="Filter by school" value={filterSchool} onChange={(event) => setFilterSchool(event.target.value)}><option value="all">All schools</option>{moodSchoolNames.map((school) => <option key={school} value={school}>{school}</option>)}</select>
             </div>
           </div>
           <div className="chart-summary"><span>{filterSchool === "all" ? "All participating schools" : filterSchool}</span><small>Anonymous aggregate · last {period} days · schools with at least 5 participating members</small></div>
@@ -1832,31 +2338,119 @@ function AdminPortal() {
           </div>
         </section>
         <section className="admin-card invite-card">
-          <div className="admin-card-heading"><div><span className="eyebrow">VERIFIED SUPPORT</span><h2>Psychologist access</h2></div><div className="settings-icon"><ShieldCheck size={17} /></div></div>
-          <p>Issue a single-use code for a registered professional. Never share codes in public chats.</p>
-          <form className="invite-form" onSubmit={(event) => void createInvite(event)}>
-            <label>Psychologist name or label<input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. Dr. A." maxLength={70} /></label>
-            <label>Limit to email <span>(optional)</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="professional@example.com" /></label>
-            <button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Generate invite code"} <Plus size={15} /></button>
+          <div className="admin-card-heading"><div><span className="eyebrow">VERIFIED SUPPORT</span><h2>Create a psychologist account</h2></div><div className="settings-icon"><ShieldCheck size={17} /></div></div>
+          <p>Only create accounts for professionals you personally verify. Give their temporary credentials to them in person or through another trusted channel.</p>
+          <form className="invite-form" onSubmit={(event) => void createPsychologist(event)}>
+            <label>Psychologist full name<input value={psychologistName} onChange={(event) => setPsychologistName(event.target.value)} required maxLength={70} /></label>
+            <label>Account email<input type="email" value={psychologistEmail} onChange={(event) => setPsychologistEmail(event.target.value)} required /></label>
+            <label>Temporary password<input value={psychologistPassword} onChange={(event) => setPsychologistPassword(event.target.value)} minLength={8} maxLength={256} required /></label>
+            <button className="primary-button" disabled={busy}>{busy ? "Creating…" : "Create verified account"} <Plus size={15} /></button>
           </form>
-          <div className="invite-list">{invitations.slice(0, 5).map((invite) => <div className="invite-row" key={invite.id}><div><b>{invite.label}</b><code>{invite.code}</code></div>{invite.used_at ? <span className="invite-used">USED</span> : <button className="icon-button" onClick={() => setConfirmation({ title: "Revoke this invitation?", message: "This one-time code will no longer work. This cannot be undone.", confirmLabel: "Revoke code", onConfirm: () => void revokeInvite(invite.id) })} title="Revoke code"><X size={14} /></button>}</div>)}{!invitations.length && <div className="subtle-empty">No psychologist invitations yet.</div>}</div>
           <div className="psychologist-roster">
             <span className="form-caption">VERIFIED PROFESSIONALS · {profiles.filter((person) => person.role === "psychologist").length}</span>
-            {profiles.filter((person) => person.role === "psychologist").map((person) => <div className="invite-row" key={person.id}><div><b>{person.display_name}</b><small>{person.school || "Verified professional"}</small></div><button className="soft-button danger-action" onClick={() => setConfirmation({ title: "Revoke psychologist access?", message: `${person.display_name} will lose verified psychologist access.`, confirmLabel: "Revoke access", onConfirm: () => void changeRole(person, "student") })}>Revoke</button></div>)}
+            {profiles.filter((person) => person.role === "psychologist").map((person) => <div className="invite-row" key={person.id}><div><b>{person.display_name}</b><small>Verified psychologist</small></div><button className="soft-button danger-action" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this psychologist?", message: `${person.display_name}'s account, sessions, availability and payment records will be permanently deleted.`, confirmLabel: "Delete psychologist", onConfirm: () => void deleteUser(person) })}><Trash2 size={12} /> Delete</button></div>)}
             {!profiles.some((person) => person.role === "psychologist") && <div className="subtle-empty">No verified psychologists yet.</div>}
           </div>
         </section>
       </div>
+      <section className="admin-card school-admin-list">
+        <div className="admin-card-heading"><div><span className="eyebrow">PARTICIPATING SCHOOLS</span><h2>School accounts</h2></div><span className="members-count">{schools.length} schools</span></div>
+        <div className="school-roster">{schools.map((school) => {
+          const studentCount = profiles.filter((person) => person.school_id === school.id && person.role === "student").length;
+          return <div className="school-roster-row" key={school.id}><div><b>{school.name}</b><small>{school.nesa_code ? `NESA ${school.nesa_code}` : "School code not confirmed"} · {school.registered_user_id ? "Registered" : "Not registered"} · {studentCount} students</small></div>
+            {school.registered_user_id && <button className="soft-button danger-action" disabled={deletingSchoolId !== null} onClick={() => setConfirmation({ title: "Danger zone: delete this school?", message: `${school.name}, its school login, all student accounts, chats, journals, check-ins and reflections will be permanently removed. This cannot be undone.`, confirmLabel: deletingSchoolId === school.id ? "Deleting…" : "Delete school and accounts", onConfirm: () => void deleteSchool(school) })}><Trash2 size={12} /> Delete</button>}
+          </div>;
+        })}</div>
+      </section>
+      <section className="admin-card admin-session-chart"><div className="admin-card-heading"><div><span className="eyebrow">CARE ACTIVITY · LAST {period} DAYS</span><h2>Session pipeline</h2></div><div className="settings-icon"><CalendarDays size={17} /></div></div>
+        <div className="psych-horizontal-chart">
+          {[["New requests", sessionStatuses.requested ?? 0, "#e29c3e"], ["Confirmed", sessionStatuses.confirmed ?? 0, "#328dd3"], ["Completed", sessionStatuses.completed ?? 0, "#39ae7d"], ["Declined", sessionStatuses.declined ?? 0, "#a477df"]].map(([label, value, color]) => <div className="psych-chart-row" key={label as string}><span>{label}</span><div><i style={{ width: `${Number(value) / Math.max(...Object.values(sessionStatuses), 1) * 100}%`, background: color as string }} /></div><b>{value}</b></div>)}
+        </div>
+        <div className="school-roster">{schools.map((school, index) => {
+          const count = profiles.filter((person) => person.school_id === school.id && person.role === "student").length;
+          const color = ["#2583d8", "#33ae83", "#aa72df", "#ec9c42", "#e36c83"][index % 5];
+          return <div className="school-roster-row" key={school.id}><div><b>{school.name}</b><small>{count} enrolled · {school.registered_user_id ? "Registered school" : "Awaiting registration"}</small></div><span className="school-enrollment-bar"><i style={{ width: `${count / Math.max(...schools.map((item) => profiles.filter((person) => person.school_id === item.id && person.role === "student").length), 1) * 100}%`, background: color }} /></span></div>;
+        })}</div>
+      </section>
+      <AdminBookingPanel profiles={profiles} onNotice={setMessage} />
+      <section className="admin-card payment-admin">
+        <div className="admin-card-heading"><div><span className="eyebrow">PAYROLL</span><h2>Record monthly psychologist payment</h2></div><div className="settings-icon"><FileDown size={17} /></div></div>
+        <form className="payment-admin-form" onSubmit={(event) => void addPayment(event)}>
+          <label>Psychologist<select value={paymentPsychologistId} onChange={(event) => setPaymentPsychologistId(event.target.value)} required><option value="">Choose psychologist</option>{profiles.filter((person) => person.role === "psychologist").map((person) => <option value={person.id} key={person.id}>{person.display_name}</option>)}</select></label>
+          <label>Month<input type="month" value={paymentPeriod} onChange={(event) => setPaymentPeriod(event.target.value)} required /></label>
+          <label>Amount (RWF)<input type="number" min="0" step="1" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} required /></label>
+          <button className="primary-button" disabled={busy}>Add payment record</button>
+        </form>
+      </section>
       <section className="admin-card member-admin">
         <div className="admin-card-heading"><div><span className="eyebrow">COMMUNITY CARE</span><h2>Members</h2></div><span className="members-count">{profiles.length} accounts</span></div>
         <label className="member-search">Search members<input type="search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Name, school, or role" /></label>
-        <div className="member-table">{filteredProfiles.map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || "GWIZA community"}</small></div><select aria-label={`Role for ${person.display_name}`} value={person.role} disabled={person.role === "admin"} onChange={(event) => void changeRole(person, event.target.value as AppRole)}>{roleOptions.filter((option) => option.value !== "psychologist" || person.role === "psychologist").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}{person.role === "admin" && <option value="admin">Administrator</option>}</select>{person.role !== "admin" && <button type="button" className="soft-button danger-action member-delete" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this account?", message: `${person.display_name}'s account, profile photo, journal entries, check-ins, messages, memberships, and invitations will be permanently deleted. This cannot be undone.`, confirmLabel: deletingUserId === person.id ? "Deleting…" : "Delete permanently", onConfirm: () => void deleteUser(person) })} aria-label={`Permanently delete ${person.display_name}`}><Trash2 size={12} />{deletingUserId === person.id ? "Deleting…" : "Delete"}</button>}</div>)}{!filteredProfiles.length && <p className="member-more">No community members match that search.</p>}</div>
+        <div className="member-table">{filteredProfiles.map((person) => <div className="member-table-row" key={person.id}><span className="avatar avatar-mini">{initials(person.display_name)}</span><div><b>{person.display_name}</b><small>{person.school || roleLabel(person.role)}</small></div><span className="admin-role-pill">{roleLabel(person.role)}</span>{person.role !== "admin" && person.role !== "school" && <button type="button" className="soft-button danger-action member-delete" disabled={deletingUserId !== null} onClick={() => setConfirmation({ title: "Permanently delete this account?", message: `${person.display_name}'s account and associated profile, messages, journals, check-ins, sessions, memberships, and photos will be permanently deleted. This cannot be undone.`, confirmLabel: deletingUserId === person.id ? "Deleting…" : "Delete permanently", onConfirm: () => void deleteUser(person) })} aria-label={`Permanently delete ${person.display_name}`}><Trash2 size={12} />{deletingUserId === person.id ? "Deleting…" : "Delete"}</button>}{person.role === "school" && <small className="school-delete-hint">Use the school Danger Zone above</small>}</div>)}{!filteredProfiles.length && <p className="member-more">No community members match that search.</p>}</div>
       </section>
       <AdminGroupManager profiles={profiles} onNotice={setMessage} />
-      <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Anonymous school-level results suppress groups smaller than five participants.</p>
+      <p className="admin-footnote"><ShieldCheck size={13} /> Reports are printed as PDF using your browser's print dialogue. Mood categories and school results with fewer than five responses are suppressed.</p>
       <ConfirmationDialog request={confirmation} onClose={() => setConfirmation(null)} />
     </section>
   );
+}
+
+function AdminBookingPanel({ profiles, onNotice }: { profiles: Profile[]; onNotice: (message: string) => void }) {
+  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
+  const [psychologists, setPsychologists] = useState<Map<string, Profile>>(new Map());
+  const [studentId, setStudentId] = useState("");
+  const [messageBySlot, setMessageBySlot] = useState<Record<string, string>>({});
+  const [busySlot, setBusySlot] = useState("");
+  const students = profiles.filter((person) => person.role === "student" && person.school_id);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase!.from("psychologist_availability")
+      .select("id,psychologist_id,starts_at,ends_at,is_open")
+      .eq("is_open", true).gt("starts_at", new Date().toISOString()).order("starts_at").limit(100);
+    if (error) { onNotice(`Available session times could not be loaded: ${error.message}`); return; }
+    const rows = (data ?? []) as AvailabilitySlot[];
+    setSlots(rows);
+    const ids = [...new Set(rows.map((slot) => slot.psychologist_id))];
+    if (ids.length) {
+      const { data: people, error: peopleError } = await supabase!.from("profiles")
+        .select("id,display_name,role,school,school_id,avatar_url,created_at").in("id", ids);
+      if (peopleError) onNotice(`Psychologist names could not be loaded: ${peopleError.message}`);
+      else setPsychologists(new Map(((people ?? []) as Profile[]).map((person) => [person.id, person])));
+    } else setPsychologists(new Map());
+  }, [onNotice]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function book(slot: AvailabilitySlot) {
+    if (!studentId) { onNotice("Choose a student before booking a session."); return; }
+    setBusySlot(slot.id);
+    const { error } = await supabase!.rpc("book_psychologist_session", {
+      target_slot_id: slot.id,
+      request_message: messageBySlot[slot.id]?.trim() || null,
+      target_student_id: studentId,
+    });
+    if (error) onNotice(`Session could not be booked: ${error.message}`);
+    else {
+      onNotice("Session requested for the selected student. The psychologist can now respond and chat with them.");
+      setMessageBySlot((current) => ({ ...current, [slot.id]: "" }));
+      await load();
+    }
+    setBusySlot("");
+  }
+
+  return <section className="admin-card admin-booking">
+    <div className="admin-card-heading"><div><span className="eyebrow">CARE COORDINATION</span><h2>Book a session for a student</h2></div><div className="settings-icon"><CalendarDays size={17} /></div></div>
+    <p>As administrator, choose a school student and an available psychologist time. The request and private chat will be linked to that student.</p>
+    <label className="admin-booking-student">Student<select value={studentId} onChange={(event) => setStudentId(event.target.value)}><option value="">Choose a student</option>{students.map((student) => <option value={student.id} key={student.id}>{student.display_name} · {student.school || "School"}</option>)}</select></label>
+    <div className="appointment-slots">{slots.map((slot) => <article className="appointment-slot" key={slot.id}>
+      <div className="appointment-slot-date"><CalendarDays size={17} /><span>{formatSessionDate(slot.starts_at)}</span></div>
+      <b>{psychologists.get(slot.psychologist_id)?.display_name || "Verified psychologist"}</b>
+      <small>{Math.round((new Date(slot.ends_at).getTime() - new Date(slot.starts_at).getTime()) / 60_000)} min</small>
+      <label>Optional note<textarea value={messageBySlot[slot.id] ?? ""} onChange={(event) => setMessageBySlot((current) => ({ ...current, [slot.id]: event.target.value }))} maxLength={1000} rows={2} placeholder="Context for the psychologist" /></label>
+      <button className="primary-button" disabled={!studentId || busySlot !== ""} onClick={() => void book(slot)}>{busySlot === slot.id ? "Sending request…" : "Book for student"} <ArrowRight size={14} /></button>
+    </article>)}
+      {!slots.length && <div className="subtle-empty">No open psychologist times are available yet.</div>}
+      {!students.length && <div className="subtle-empty">Student accounts will appear here after participating schools add them.</div>}
+    </div>
+  </section>;
 }
 
 function AdminGroupManager({ profiles, onNotice }: { profiles: Profile[]; onNotice: (message: string) => void }) {

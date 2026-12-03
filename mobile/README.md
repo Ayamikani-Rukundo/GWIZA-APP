@@ -1,7 +1,15 @@
-# GWIZA APP Android app
+# GWIZA Android app
 
-This is the native Android client, with its own mobile navigation, touch-sized controls, secure local authentication storage, check-ins, private journal, community chats, group creation, profile settings, and profile-photo upload. It connects to the same Supabase backend as the web/PWA app. Apply all SQL migrations in order to enable the latest messaging actions and privacy-preserving read status.
+The native Expo app connects to the same Supabase backend as the installable web/PWA. It includes school registration, school-managed student accounts, psychologist appointments, private student reflections, group chats, profile settings, and role-based dashboards.
 
-For local development, configure the Supabase URL and public anon key in the root `.env.local`, install this app's packages with `npm install --prefix mobile`, and run `npm run mobile:android` (Android Studio/SDK required).
+## Setup
 
-For an installable APK, configure an Expo/EAS project once, add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` to its build environment, and run `npm run mobile:apk`. The EAS preview profile produces an APK. Psychologist sign-up uses the GWIZA server API at `https://gwiza-app.vercel.app`; it requires the latest Supabase migration and a server-only `SUPABASE_SERVICE_ROLE_KEY` on Vercel. Do not put the service-role key in the Android build. Publish the APK in the GWIZA GitHub release, then set the release URL as `VITE_ANDROID_APK_URL` in the web deployment.
+1. Apply the Supabase migrations in filename order, including `202612030001_school_care_workflow.sql` after `202611300005_account_security.sql`.
+2. Set the Supabase project URL and public anon key in the root `.env.local` for local work. For EAS builds, set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as build variables.
+3. Configure Supabase's **Confirm signup** email template to include `{{ .Token }}` so schools can enter the emailed one-time code.
+4. Configure `SUPABASE_SERVICE_ROLE_KEY` as a server-only Vercel variable for the protected student, psychologist, and deletion APIs. Never put this key in the mobile app or EAS public variables.
+5. Install dependencies with `npm install --prefix mobile`. Run `npm run mobile` for Expo development, `npm run mobile:typecheck` to type-check, or `npm run mobile:apk` to build an APK with EAS.
+
+Schools create student accounts; Joseph creates psychologist accounts and shares credentials privately. The daily reflection prompts are original and non-diagnostic, not a Harvard or clinically validated assessment. Session links are entered manually; Google Calendar/Meet account integration is not included.
+
+To publish a new APK release, use `.\scripts\publish-android-release.ps1` from the repository root. Android updates require installing the newer APK.

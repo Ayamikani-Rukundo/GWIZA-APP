@@ -195,7 +195,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .primary-icon-button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 7px; background: var(--blue); color: white; cursor: pointer; }
 .soft-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 10px; background: var(--surface); color: var(--ink); font-size: 10px; font-weight: 600; text-decoration: none; cursor: pointer; }
 .soft-button:hover { border-color: var(--blue); color: var(--blue-dark); }
-.app-shell { --sidebar-width: 224px; display: flex; min-height: 111.111vh; background: var(--page); font-size: 14px; zoom: 90%; }
+.app-shell { --sidebar-width: 224px; display: flex; width: 111.111%; min-height: 111.111vh; background: var(--page); font-size: 14px; zoom: 90%; }
 .sidebar { position: fixed; z-index: 15; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; width: var(--sidebar-width); padding: 16px 12px 9px; border-right: 1px solid var(--line); background: var(--surface); }
 .sidebar-brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 18px; }
 .sidebar-brand img { width: 31px; height: 31px; border-radius: 50%; }
@@ -229,7 +229,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .profile-mini b { overflow: hidden; max-width: 76px; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .profile-mini small { color: var(--muted); font-size: 9px; }
 .logout-button { margin-left: auto; }
-.workspace-main { width: calc(111.111% - var(--sidebar-width)); min-height: 111.111vh; margin-left: var(--sidebar-width); }
+.workspace-main { width: calc(100% - var(--sidebar-width)); min-width: 0; min-height: 111.111vh; margin-left: var(--sidebar-width); }
 .workspace-topbar { position: sticky; z-index: 14; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 54px; padding: 6px clamp(16px, 2.4vw, 32px); border-bottom: 1px solid var(--line); background: var(--surface); }
 .workspace-topbar-context { display: grid; gap: 3px; }
 .topbar-kicker { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 7px; font-weight: 800; letter-spacing: 1px; }
@@ -604,7 +604,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
 .admin-heading .eyebrow { gap: 6px; }
 .admin-heading h1 { font-size: 26px !important; }
 .print-button { align-self: flex-start; margin-top: 7px; }
-.admin-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
+.admin-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
 .admin-metrics article { display: grid; gap: 7px; padding: 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
 .admin-metrics article > span { color: var(--muted); font-size: 7px; font-weight: 700; letter-spacing: .8px; }
 .admin-metrics article b { font: 700 20px "Manrope", sans-serif; }
@@ -725,6 +725,8 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .profile-mini b { max-width: 60px; }
 }
 @media (max-width: 850px) {
+  .app-shell { width: 100%; min-height: 100vh; zoom: 100%; }
+  .workspace-main { width: calc(100% - var(--sidebar-width)); min-height: 100vh; }
   .landing { display: block; height: auto; min-height: 100vh; min-height: 100svh; overflow: visible; }
   .welcome-panel { height: auto; min-height: 0; padding: 22px 24px 17px; }
   .brand-logo { width: 33px; height: 33px; }
@@ -751,7 +753,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .home-overview-grid { grid-template-columns: minmax(0, 1.35fr) minmax(190px, .75fr); }
 }
 @media (max-width: 650px) {
-  .app-shell { display: block; width: 104.167%; min-height: 111.111dvh; }
+  .app-shell { display: block; width: 100%; min-height: 100dvh; }
   .workspace-topbar { display: none; }
   .mobile-header { position: sticky; z-index: 13; top: 0; display: flex; align-items: center; justify-content: space-between; height: 49px; padding: 0 11px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .mobile-brand { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: var(--ink); font: 800 13px "Manrope", sans-serif; cursor: pointer; }
@@ -760,8 +762,8 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .sidebar.nav-open { transform: translateX(0); box-shadow: 8px 0 40px rgb(0 0 0 / 17%); }
   .sidebar-close { display: inline-grid; }
   .mobile-scrim { position: fixed; z-index: 29; inset: 0; display: block; border: 0; background: rgb(0 0 0 / 28%); }
-  .workspace-main { width: 100%; min-height: calc(111.111dvh - 49px); margin-left: 0; }
-  .messages-layout { display: block; height: calc(111.111dvh - 49px); min-height: 566.667px; }
+  .workspace-main { width: 100%; min-height: calc(100dvh - 49px); margin-left: 0; }
+  .messages-layout { display: block; height: calc(100dvh - 49px); min-height: 500px; }
   .conversation-list { height: 100%; border-right: 0; }
   .conversation-list .page-heading { padding-top: 18px; }
   .conversation-scroll { max-height: 40%; }
@@ -830,6 +832,14 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .settings-card { padding: 14px; }
   .admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .admin-metrics article { padding: 10px; }
+  .admin-card { min-width: 0; padding: 12px; }
+  .school-roster-row { flex-wrap: wrap; }
+  .school-enrollment-bar { flex-basis: 100%; }
+  .payment-admin-form { grid-template-columns: 1fr; }
+  .admin-booking-student select { width: 100%; min-width: 0; }
+  .appointment-slots { grid-template-columns: 1fr; }
+  .report-table { overflow-x: auto; }
+  .report-table-head, .report-table-row { min-width: 370px; }
   .admin-heading { align-items: flex-start !important; }
   .admin-heading h1 { font-size: 22px !important; }
   .print-button { min-height: 29px; padding-inline: 7px; font-size: 8px; }
@@ -893,10 +903,118 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
     transition-duration: .01ms !important;
   }
 }
+
+.signin-audience { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: -7px 0 14px; }
+.signin-audience button, .school-confirm-back { min-height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; background: var(--surface); color: var(--muted); font-size: 8px; cursor: pointer; }
+.signin-audience button.active { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); font-weight: 700; }
+.school-confirm-back { margin: -8px 0 13px; }
+.school-registration-note, .account-access-note { margin: -4px 0 0; border-radius: 6px; padding: 9px; background: #fff3e3; color: #82551c; font-size: 9px; line-height: 1.55; }
+:root[data-theme="dark"] .school-registration-note, :root[data-theme="dark"] .account-access-note { background: #2a2115; color: #e3bd7b; }
+.account-access-note { margin: 11px 0 0; background: var(--blue-soft); color: var(--blue-dark); }
+.reflection-safety { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; border: 1px solid #cfe7d4; border-radius: 7px; padding: 10px 12px; background: var(--green-pale); color: var(--green-dark); font-size: 9px; line-height: 1.6; }
+.reflection-safety svg { flex: 0 0 auto; }
+.reflection-list { display: grid; gap: 9px; }
+.reflection-question { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--surface); }
+.reflection-question legend { display: flex; align-items: center; gap: 9px; padding: 0 5px; color: var(--ink); font-size: 10px; font-weight: 700; }
+.reflection-question legend span { color: var(--blue); font-size: 8px; letter-spacing: .5px; }
+.reflection-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 9px; }
+.reflection-options label { display: flex; align-items: center; gap: 6px; min-height: 31px; border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; color: var(--muted); font-size: 8px; cursor: pointer; }
+.reflection-options label.selected { border-color: var(--blue); background: var(--blue-soft); color: var(--blue-dark); }
+.reflection-options input { width: 12px; height: 12px; margin: 0; accent-color: var(--blue); }
+.reflection-submit { display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--surface); }
+.reflection-submit > div { display: grid; gap: 4px; }
+.reflection-submit b { font-size: 9px; }
+.reflection-submit small, .chart-footnote { color: var(--muted); font-size: 8px; line-height: 1.55; }
+.inline-feedback { color: var(--green-dark); font-size: 9px; line-height: 1.5; }
+.school-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-bottom: 11px; }
+.school-metrics article { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 13px; background: linear-gradient(145deg, var(--surface), var(--surface-alt)); }
+.school-metrics article:nth-child(2) { border-top: 3px solid #40b88b; }
+.school-metrics article:nth-child(3) { border-top: 3px solid #a477df; }
+.school-metrics article:nth-child(4) { border-top: 3px solid #e6a14e; }
+.school-metrics article > span { color: var(--muted); font-size: 7px; font-weight: 800; letter-spacing: .7px; }
+.school-metrics article b { font: 700 22px "Manrope", sans-serif; }
+.school-metrics article small { color: var(--muted); font-size: 8px; }
+.school-dashboard-grid, .appointments-layout { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(280px, .95fr); gap: 11px; margin-bottom: 11px; }
+.school-chart-card > p, .school-create-card > p { color: var(--muted); font-size: 9px; line-height: 1.6; }
+.school-mood-chart { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: end; gap: 11px; min-height: 165px; margin: 18px 0 10px; border-bottom: 1px solid var(--line); }
+.school-mood-column { display: grid; justify-items: center; align-content: end; gap: 5px; min-width: 0; height: 145px; }
+.school-mood-track { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 100%; border-bottom: 1px dashed var(--line); }
+.school-mood-track span { width: min(35px, 60%); min-height: 0; border-radius: 5px 5px 0 0; }
+.school-mood-column b { font-size: 8px; }
+.school-mood-column small { color: var(--muted); font-size: 7px; text-align: center; }
+.school-mood-column b:empty { display: none; }
+.school-create-card .invite-form { border: 0; }
+.school-create-card .invite-form > small { color: var(--muted); font-size: 8px; line-height: 1.5; }
+.school-roster { display: grid; margin-top: 10px; }
+.school-roster-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--line); padding: 5px 2px; }
+.school-roster-row > div { display: grid; min-width: 0; gap: 4px; }
+.school-roster-row b { font-size: 9px; }
+.school-roster-row small { color: var(--muted); font-size: 8px; }
+.school-enrollment-bar { flex: 0 0 min(28%, 145px); height: 7px; overflow: hidden; border-radius: 6px; background: var(--surface-alt); }
+.school-enrollment-bar i { display: block; height: 100%; border-radius: inherit; }
+.school-delete-hint { color: var(--muted); font-size: 7px; }
+.admin-role-pill, .appointment-status { display: inline-flex; align-items: center; justify-content: center; border-radius: 20px; padding: 4px 8px; background: var(--blue-soft); color: var(--blue-dark); font-size: 7px; font-weight: 700; text-transform: capitalize; }
+.school-admin-list, .payment-admin, .psych-requests { margin-top: 11px; }
+.payment-admin-form { display: grid; grid-template-columns: 1.5fr 1fr 1fr auto; align-items: end; gap: 9px; margin-top: 12px; }
+.payment-admin-form label, .psych-request-actions > input { display: grid; gap: 5px; color: var(--ink); font-size: 8px; font-weight: 700; }
+.payment-admin-form input, .payment-admin-form select, .psych-request-actions > input { min-height: 32px; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 8px; background: var(--surface); color: var(--ink); font-size: 9px; }
+.psych-horizontal-chart { display: grid; gap: 12px; margin: 17px 0 12px; }
+.psych-chart-row { display: grid; grid-template-columns: 75px minmax(0, 1fr) 24px; align-items: center; gap: 7px; color: var(--muted); font-size: 8px; }
+.psych-chart-row > div { height: 9px; overflow: hidden; border-radius: 8px; background: var(--surface-alt); }
+.psych-chart-row i { display: block; height: 100%; border-radius: inherit; }
+.psych-chart-row b { color: var(--ink); text-align: right; }
+.psych-payments { margin-top: 17px; border-top: 1px solid var(--line); padding-top: 11px; }
+.psych-payment-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; border-bottom: 1px solid var(--line); }
+.psych-payment-row > div { display: grid; gap: 3px; }
+.psych-payment-row b, .psych-payment-row strong { font-size: 8px; }
+.psych-payment-row small { color: var(--muted); font-size: 7px; text-transform: capitalize; }
+.psych-request-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 1fr); align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding: 12px 0; }
+.psych-request-copy { display: grid; justify-items: start; gap: 5px; }
+.psych-request-copy h3 { margin: 2px 0 0; font-size: 10px; }
+.psych-request-copy > span:not(.appointment-status), .psych-request-copy p { margin: 0; color: var(--muted); font-size: 8px; line-height: 1.5; }
+.psych-request-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.psych-request-actions > input { flex: 1 1 180px; }
+.appointment-status.status-requested { background: #fff0dc; color: #996421; }
+.appointment-status.status-confirmed { background: #e6f4ea; color: #2b8152; }
+.appointment-status.status-completed { background: #e7effb; color: #336caa; }
+.appointment-status.status-declined, .appointment-status.status-cancelled { background: #fae9e7; color: #a64b42; }
+.psych-slot-list { display: grid; margin-top: 8px; }
+.appointment-slots, .appointment-history { display: grid; gap: 8px; margin-top: 12px; }
+.appointment-slot { display: grid; gap: 7px; border: 1px solid var(--line); border-radius: 7px; padding: 11px; background: var(--surface); }
+.appointment-slot-date { display: flex; align-items: center; gap: 7px; color: var(--blue-dark); font-size: 9px; font-weight: 700; }
+.appointment-slot > b { font-size: 10px; }
+.appointment-slot > small { color: var(--muted); font-size: 8px; }
+.appointment-slot label { display: grid; gap: 5px; color: var(--muted); font-size: 8px; }
+.appointment-slot textarea { min-height: 47px; resize: vertical; border: 1px solid var(--line); border-radius: 5px; padding: 7px; background: var(--surface); color: var(--ink); font-size: 9px; }
+.appointment-history-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding: 7px 0; }
+.appointment-history-row > div { display: grid; justify-items: start; gap: 5px; }
+.appointment-history-row b { font-size: 8px; }
+.appointments-layout .admin-card > p { color: var(--muted); font-size: 8px; line-height: 1.55; }
+
+@media (max-width: 850px) {
+  .school-dashboard-grid, .appointments-layout, .admin-grid { grid-template-columns: 1fr; }
+  .school-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .payment-admin-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-visuals { grid-template-columns: minmax(0, 1fr) 85px; }
+  .admin-card-heading { align-items: flex-start; flex-wrap: wrap; }
+  .report-controls { flex-wrap: wrap; }
+  .report-controls select { max-width: min(45vw, 190px); }
+  .payment-admin-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .psych-request-actions { flex-wrap: wrap; }
+}
+@media (max-width: 650px) {
+  .reflection-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reflection-submit { align-items: stretch; flex-direction: column; }
+  .psych-request-row { grid-template-columns: 1fr; }
+  .psych-request-actions { justify-content: flex-start; }
+  .school-roster-row { align-items: flex-start; }
+  .admin-role-pill { display: none; }
+}
 @media print {
   :root { color-scheme: light; --page: white; --surface: white; --ink: #222; --muted: #555; --line: #ddd; }
   body { background: white; }
-  .sidebar, .workspace-topbar, .mobile-header, .print-button, .report-controls, .member-admin, .invite-card, .admin-footnote, .notice-banner, .admin-heading p { display: none !important; }
+  .sidebar, .workspace-topbar, .mobile-header, .print-button, .report-controls, .member-admin, .invite-card, .school-create-card, .payment-admin, .psych-requests, .admin-footnote, .notice-banner, .admin-heading p { display: none !important; }
   .workspace-main { width: 100%; margin: 0; }
   .content-page { width: 100%; padding: 0; }
   .admin-grid { display: block; }
@@ -904,7 +1022,7 @@ input::placeholder, textarea::placeholder { color: #a0aaa3; }
   .report-card { border: 0; }
   .admin-page { display: block; }
   .admin-heading { margin-bottom: 10px !important; }
-  .admin-metrics { grid-template-columns: repeat(4, 1fr); }
+  .admin-metrics { grid-template-columns: repeat(3, 1fr); }
   .mood-chart { height: 110px; }
   .report-visuals { grid-template-columns: minmax(0, 1fr) 68px; gap: 5px; }
   .mood-pie { width: 54px; height: 54px; }

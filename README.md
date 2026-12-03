@@ -1,38 +1,41 @@
 # GWIZA APP
 
-GWIZA APP is a peer-support space for its community. The web client is a responsive TypeScript app and installable PWA; the Android client is a separate React Native/Expo app. Both use the same Supabase project and role-protected database.
+GWIZA is a school-connected peer-support platform with an installable web/PWA client and a native Android client. Both connect to the same Supabase project.
 
-## Run the web app
+## Deploy and configure
 
-1. Add your Supabase project URL and **anon/public** key to the root `.env.local` file.
-2. Run any migrations not yet applied from `supabase/migrations/` in filename order in the Supabase SQL editor. If migrations through `202611300004_group_management.sql` are already applied, run `202611300005_account_security.sql` before deploying these changes.
-3. Set `SUPABASE_SERVICE_ROLE_KEY` and `ADMIN_PASSWORD` in `.env.local`, then run `npm run bootstrap:admin`. This creates or provisions the administrator account using Supabase Auth. The script resets that account's password to `ADMIN_PASSWORD`; change it after the first sign-in.
-4. Run `npm run dev` and open the local address Vite prints.
+1. Copy `.env.example` to `.env.local` and set the Supabase project URL and public anon key. Keep `SUPABASE_SERVICE_ROLE_KEY` server-only; never add it to a `VITE_` or `EXPO_PUBLIC_` variable.
+2. Apply any outstanding SQL migrations in `supabase/migrations/` in filename order. This workflow requires `202612030001_school_care_workflow.sql`, after `202611300005_account_security.sql`.
+3. Configure Supabase Auth email confirmation to send a one-time code: in the **Confirm signup** email template, include `{{ .Token }}` (not only a confirmation-link variable). School registration verifies this code in the app.
+4. On Vercel, add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the server-only `SUPABASE_SERVICE_ROLE_KEY`. The API helper accepts `SUPABASE_URL` / `SUPABASE_ANON_KEY` as server-side alternatives. Redeploy after adding or changing variables.
+5. Joseph's existing administrator account is not created by this migration. On a new Supabase project only, provision the administrator with `npm run bootstrap:admin` and a private, temporary `ADMIN_PASSWORD`; do not rerun this on an existing account unless you intend to reset its password.
 
-The provided `.env.local` is ignored by Git. `.env.example` lists the required variables without credentials.
-`npm run dev` starts the Vite client only; use `vercel dev` to run the `/api/` functions locally, or test them on the deployed Vercel site.
+For local web development, run `npm install`, then `npm run dev`. The Vite server does not run `/api/` functions; use `vercel dev` to test those locally. The `.env.local` file is Git-ignored.
 
-Psychologist sign-up checks and consumes its one-use invitation during account creation, confirms the account without sending a confirmation email, and signs the psychologist in immediately. Other account types continue using Supabase's normal email-confirmation flow. The Vercel functions under `api/` perform psychologist registration and administrator account deletion; set `SUPABASE_SERVICE_ROLE_KEY` as a **server-only Vercel environment variable** for Production and Preview as needed, then redeploy. Do not prefix it with `VITE_` or `EXPO_PUBLIC_`, and never add it to the Android build. Admin deletion permanently removes the Auth account, profile, authored messages, journal/check-in data, memberships, invitations, and profile photos.
+## Account workflows
 
-## Accounts and privacy
+- **Schools:** a participating school is selected from the searchable list, registers with its own email, and confirms with the emailed one-time code. A school may register only once. The school account creates and permanently deletes its student accounts.
+- **Students:** there is no public student sign-up. The school creates a student login and shares the temporary credentials privately. Students can update their profile and password after signing in.
+- **Psychologists:** Joseph creates verified psychologist accounts directly and shares the credentials privately. No invite code or verification email is used for these accounts. Psychologists can update their profiles and passwords.
+- **Administrator:** the existing Joseph account manages schools and psychologists, records psychologist payments, reviews system-level analytics, and has a school Danger Zone for permanent deletion of the school and associated accounts. Configure `SUPABASE_SERVICE_ROLE_KEY` on Vercel for these protected account-management APIs.
 
-Community sign-up roles are self-selected. Psychologist access requires a one-use invitation issued by the administrator and can optionally be locked to a specific email. Administrator privileges can only be provisioned by the trusted bootstrap script. The SQL migrations enable row-level security for accounts, messages, journals, mood check-ins, groups, and invitations.
+## Care, privacy, and integrations
 
-Anonymous-circle messages are stored without a sender ID. The journal and personal check-in notes are private to the account owner. Admin school reports include aggregated data only; schools with fewer than five participating members and mood buckets with fewer than five responses are suppressed. A school's total and average are also withheld whenever any mood bucket is suppressed, to prevent deriving a small category by subtraction. Reports never return individual check-ins or notes. GWIZA is a peer-support tool, not diagnosis, therapy, or emergency care.
+Daily reflections use original, non-diagnostic prompts. They are **not a Harvard assessment and have not been clinically validated**. Individual reflection answers remain private to the student; schools receive aggregate mood data only, with small groups and categories suppressed. GWIZA is a peer-support tool, not diagnosis, therapy, or emergency care.
 
-## Desktop and Android
+Psychologists publish appointment times; students request an available time, which creates a private chat request. Psychologists can accept/decline, mark completed, and provide an HTTPS video-meeting URL. This is not a Google Calendar or Google Meet OAuth integration; links are entered manually.
 
-Deploy the web app to an HTTPS host (for example Vercel). The PWA updates from the deployed site; desktop users can install it from their supported browser's install control. Set `VITE_ANDROID_APK_URL` in the web deployment environment to the direct APK asset URL (for example `https://github.com/Ayamikani-Rukundo/GWIZA-APP/releases/latest/download/gwiza-app.apk`) to enable the landing-page download. Update the variable and redeploy whenever its URL changes.
+## Web/PWA and Android
 
-For Vercel, import this repository and keep the project root set to the repository root. [vercel.json](./vercel.json) configures the Vite build, `dist` output, client-side refresh fallback, and cache behavior. Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and the optional `VITE_ANDROID_APK_URL` as Vercel environment variables. Also add `SUPABASE_SERVICE_ROLE_KEY` separately as a server-only variable for the `/api/` functions; it must not have a `VITE_` prefix or be exposed to the client. Vercel serves the app but does not provide persistent storage: profiles, messages, journals, check-ins, and uploaded files must be stored in Supabase.
+Deploy the Vite app to Vercel using the repository root. [vercel.json](./vercel.json) configures the build, static output, refresh fallback, and caching. For an APK download link on the website, set the optional `VITE_ANDROID_APK_URL` to the direct APK URL.
 
-The native Android source is under `mobile/`. It uses its own mobile layouts and stores Supabase auth sessions with Android secure storage. For local development, it reads the Supabase values from the root `.env.local`. To create a distributable APK, configure an Expo/EAS project and add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS build variables, then run `npm run mobile:apk`. To build and publish a new GitHub release from PowerShell, run `.\scripts\publish-android-release.ps1` from the repository root; it increments the Android version code, pushes that change, builds the APK with EAS, and attaches it to a GitHub Release. New Android releases are installed by installing the newer APK; unlike the PWA, Android app updates are not automatic.
+The PWA updates from the deployed site and can be installed from a supported desktop/mobile browser. Android is a separate native Expo app using the same Supabase backend; add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS build variables, then run `npm run mobile:apk`. Android releases are installed by installing the newer APK; they do not update automatically.
 
-## Scripts
+## Useful commands
 
-- `npm run dev` — local web development server
-- `npm test` — TypeScript check
-- `npm run build` — type-check and create the production PWA bundle
-- `npm run bootstrap:admin` — create/promote the initial administrator using the server-only key
-- `npm run mobile` — start Expo
+- `npm test` — web TypeScript check
+- `npm run build` — type-check and create the production web build
+- `npm run bootstrap:admin` — bootstrap/reset the administrator only when intentionally provisioning a new project
+- `npm run mobile:typecheck` — Android TypeScript check
 - `npm run mobile:apk` — create an Android APK with EAS Build
+- `.\scripts\publish-android-release.ps1` — build and publish an Android GitHub release

@@ -10,13 +10,14 @@ export const supabase = isSupabaseConfigured
     })
   : null;
 
-export type AppRole = "student" | "teacher" | "parent" | "other" | "psychologist" | "admin";
+export type AppRole = "student" | "school" | "psychologist" | "admin";
 
 export interface Profile {
   id: string;
   display_name: string;
   role: AppRole;
   school: string | null;
+  school_id?: string | null;
   avatar_url: string | null;
   created_at: string;
 }

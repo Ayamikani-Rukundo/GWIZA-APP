@@ -43,6 +43,7 @@ export default async function handler(request, response) {
     }
     if (!target) return sendJson(response, 404, { error: "This account no longer exists." });
     if (target.role === "admin") return sendJson(response, 403, { error: "Administrator accounts cannot be deleted from this screen." });
+    if (target.role === "school") return sendJson(response, 409, { error: "Use the school Danger Zone so its student accounts and records are removed together." });
 
     const { error: preflightError } = await userClient.rpc("admin_can_delete_gwiza_user", {
       target_user_id: userId,
