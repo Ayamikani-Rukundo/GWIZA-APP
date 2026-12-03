@@ -1,4 +1,4 @@
-import { translateText, type Language } from "../mobile/i18n";
+import { translateText, type Language } from "./i18n";
 
 type TranslationRecord = { source: string; rendered: string };
 const translatedTextNodes = new WeakMap<Text, TranslationRecord>();

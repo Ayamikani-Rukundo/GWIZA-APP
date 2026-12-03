@@ -10,7 +10,7 @@ import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createPortal } from "react-dom";
 import { getErrorMessage, isSupabaseConfigured, supabase } from "./supabase";
 import { observeDomLanguage } from "./dom-i18n";
-import type { Language } from "../mobile/i18n";
+import type { Language } from "./i18n";
 import type { AppRole, ChatMessage, Conversation, MessageDelivery, MessageReaction, Profile } from "./supabase";
 
 type AuthMode = "signin" | "signup";
