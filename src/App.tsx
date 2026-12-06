@@ -239,7 +239,7 @@ function Landing({
   const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [activeSchoolIndex, setActiveSchoolIndex] = useState(-1);
   const [form, setForm] = useState({ email: "", password: "", name: "" });
-  const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim() || "/downloads/Gwiza-v15.0.0.apk";
+  const androidUrl = "/downloads/Gwiza-v15.0.0.apk";
   const selectedSchool = schools.find((school) => school.id === selectedSchoolId) ?? null;
   const visibleSchools = schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase()));
 

@@ -44,7 +44,7 @@ Psychologists publish appointment times; students request an available time, whi
 
 ## Web/PWA and Android
 
-Deploy the Vite app to Vercel using the repository root. [vercel.json](./vercel.json) configures the build, static output, refresh fallback, and caching. The Android download button serves the versioned APK directly from `/downloads/Gwiza-v15.0.0.apk`; set `VITE_ANDROID_APK_URL` only to override that default with another direct APK URL.
+Deploy the Vite app to Vercel using the repository root. [vercel.json](./vercel.json) configures the build, static output, refresh fallback, and caching. The Android download button serves the V15 APK directly from `/downloads/Gwiza-v15.0.0.apk`.
 
 The PWA updates from the deployed site and can be installed from a supported desktop/mobile browser. Android is a separate native Expo app using the same Supabase backend; add `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` as EAS build variables, then run `npm run mobile:apk`. Android releases are installed by installing the newer APK; they do not update automatically.
 
