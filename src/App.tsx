@@ -239,7 +239,7 @@ function Landing({
   const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
   const [activeSchoolIndex, setActiveSchoolIndex] = useState(-1);
   const [form, setForm] = useState({ email: "", password: "", name: "" });
-  const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim();
+  const androidUrl = import.meta.env.VITE_ANDROID_APK_URL?.trim() || "/downloads/Gwiza-v15.0.0.apk";
   const selectedSchool = schools.find((school) => school.id === selectedSchoolId) ?? null;
   const visibleSchools = schools.filter((school) => school.name.toLowerCase().includes(schoolSearch.trim().toLowerCase()));
 
@@ -548,7 +548,7 @@ function InstallGuide({
           <p>{isPhone ? "Install the GWIZA Android app for a focused, phone-first way to check in and connect." : "Install GWIZA APP as a desktop app. It opens in its own window and stays connected to the latest web experience."}</p>
           {isPhone
             ? androidUrl
-              ? <a className="guide-primary" href={androidUrl}><ArrowDownToLine size={17} /> Download the Android APK</a>
+              ? <a className="guide-primary" href={androidUrl} download><ArrowDownToLine size={17} /> Download the Android APK</a>
               : <div className="guide-unavailable"><CircleHelp size={16} /><span>The APK release link is not configured yet. Once the release is published, this button will download it.</span></div>
             : <button className="guide-primary" onClick={onInstall}><Download size={17} /> {installAvailable ? "Install GWIZA APP" : "Show browser install steps"}</button>}
           {message && <p className="guide-message" role="status">{message}</p>}
